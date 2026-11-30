@@ -22,7 +22,7 @@ const AddCompany = () => {
       <div className="min-h-screen bg-gray-50 p-4 flex items-center justify-center">
         <div className="bg-white rounded-lg p-8 text-center max-w-md shadow-sm">
           <Building2 className="w-16 h-16 mx-auto text-red-500 mb-4" />
-          <h2 className="text-2xl font-bold text-gray-800 mb-2">Access Denied</h2>
+          <h2 className="text-2xl font-bold text-gray-800 mb-2">Access Denied!</h2>
           <p className="text-gray-600 mb-6">You don't have permission to add a company.</p>
           <button
             onClick={() => navigate("/admin/company/listing")}
