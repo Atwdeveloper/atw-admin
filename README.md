@@ -20,12 +20,10 @@ npm run dev                  # http://localhost:3000 -> /admin/dashboard
   token refresh, error helper `apiError`) plus `src/api/adminV1/*`. New Java
   endpoints go in `src/api/adminV1/`.
 - The base path is `ADMIN_API_URL` in `src/api/adminApiUrl.js`
-  (`https://api-dev.techagent.co.in/api/v1`).
-- The browser calls `/api/v1/*` on this app (in development and production)
-  and `src/app/api/v1/[...path]/route.js` relays it to that base path (or
-  `ADMIN_API_PROXY_TARGET`, if set), because the backend's CORS list includes
-  neither localhost nor the deployed domain. Set `NEXT_PUBLIC_ADMIN_API_URL`
-  to call a backend directly instead.
+  (`https://api-dev.anytimework.in/api/v1`).
+- The browser calls that base path directly, so the backend's CORS list must
+  include every origin this app runs on (localhost in dev, the deployed
+  domain). Set `NEXT_PUBLIC_ADMIN_API_URL` to use a different backend.
 - **Old Laravel API**: `src/api/axiosInstance.js` and `src/api/admin/*`. Only
   the legacy screens use it.
 
