@@ -20,12 +20,31 @@ import {
 } from "../../../../api/adminV1/companyAPI";
 import { apiError } from "../../../../api/javaApi";
 import { asList, formatDate } from "../../utils/workerUtils";
-import { GST_REGEX, PAN_REGEX, EMAIL_REGEX, COMPANY_STATUS_META, companyStatusLabel } from "../../utils/companyUtils";
+import {
+  GST_REGEX,
+  TAN_REGEX,
+  validateCin,
+  EMAIL_REGEX,
+  COMPANY_STATUS_META,
+  companyStatusLabel,
+} from "../../utils/companyUtils";
 import { useGeoNames } from "../../adminhooks/useGeoNames";
 import CompanyAddressList from "./CompanyAddressList";
 import CompanyAddressModal from "./CompanyAddressModal";
 
-const EMPTY = { name: "", industryId: "", gstNumber: "", panNumber: "", ownerName: "", ownerEmail: "", ownerPhone: "" };
+const EMPTY = {
+  name: "",
+  industryId: "",
+  gstNumber: "",
+  tanNumber: "",
+  cinNumber: "",
+  ownerName: "",
+  ownerEmail: "",
+  ownerPhone: "",
+};
+
+// Uppercase, letters/digits only, capped at max length.
+const cleanId = (value, max) => value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, max);
 
 const FieldError = ({ message }) =>
   message ? (
@@ -67,7 +86,8 @@ const ReadOnly = ({ icon: Icon, value }) => (
 const conflictField = (message = "") => {
   if (/email/i.test(message)) return "ownerEmail";
   if (/gst/i.test(message)) return "gstNumber";
-  if (/pan/i.test(message)) return "panNumber";
+  if (/\btan\b/i.test(message)) return "tanNumber";
+  if (/\bcin\b/i.test(message)) return "cinNumber";
   return null;
 };
 
@@ -158,9 +178,11 @@ const CompanyForm = ({ mode = "create", companyId }) => {
     if (!form.industryId) e.industryId = "Industry is required";
     if (!isEdit) {
       if (form.gstNumber && !GST_REGEX.test(form.gstNumber)) e.gstNumber = "Enter a valid 15-character GSTIN";
-      if (form.panNumber && !PAN_REGEX.test(form.panNumber)) e.panNumber = "Enter a valid PAN (e.g. ABCDE1234F)";
-      if (form.gstNumber && form.panNumber && GST_REGEX.test(form.gstNumber) && form.gstNumber.slice(2, 12) !== form.panNumber)
-        e.panNumber = "PAN doesn't match the PAN inside the GSTIN";
+      if (form.tanNumber && !TAN_REGEX.test(form.tanNumber)) e.tanNumber = "Enter a valid TAN (e.g. DELA12345B)";
+      if (form.cinNumber) {
+        const cinError = validateCin(form.cinNumber);
+        if (cinError) e.cinNumber = cinError;
+      }
       if (!form.ownerName.trim()) e.ownerName = "Owner name is required";
       if (!form.ownerEmail.trim()) e.ownerEmail = "Owner email is required";
       else if (!EMAIL_REGEX.test(form.ownerEmail.trim())) e.ownerEmail = "Enter a valid email address";
@@ -205,7 +227,8 @@ const CompanyForm = ({ mode = "create", companyId }) => {
           name: form.name.trim(),
           industryId: form.industryId,
           gstNumber: form.gstNumber || undefined,
-          panNumber: form.panNumber || undefined,
+          tanNumber: form.tanNumber || undefined,
+          cinNumber: form.cinNumber || undefined,
           addresses: addresses.map(({ _key, ...a }) => a),
           ownerName: form.ownerName.trim(),
           ownerEmail: form.ownerEmail.trim().toLowerCase(),
@@ -406,11 +429,15 @@ const CompanyForm = ({ mode = "create", companyId }) => {
                   )}
                 </div>
                 <div>
-                  <label className="text-sm text-slate-600">PAN Number</label>
-                  <ReadOnly icon={FileText} value={company?.panNumber} />
+                  <label className="text-sm text-slate-600">TAN Number</label>
+                  <ReadOnly icon={FileText} value={company?.tanNumber} />
+                </div>
+                <div>
+                  <label className="text-sm text-slate-600">CIN</label>
+                  <ReadOnly icon={FileText} value={company?.cinNumber} />
                 </div>
                 <p className="md:col-span-2 text-xs text-gray-500 flex items-center gap-1">
-                  <Lock size={12} /> GST and PAN can only be set when the company is created.
+                  <Lock size={12} /> GST, TAN and CIN can only be set when the company is created.
                 </p>
               </>
             ) : (
@@ -423,31 +450,38 @@ const CompanyForm = ({ mode = "create", companyId }) => {
                     placeholder="22AAAAA0000A1Z5"
                     className="uppercase"
                     {...field("gstNumber", {
-                      onChange: (e) => {
-                        const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 15);
-                        // A GSTIN carries the PAN in characters 3-12 — fill it in if PAN is empty.
-                        const patch = { gstNumber: v };
-                        if (GST_REGEX.test(v) && !form.panNumber) patch.panNumber = v.slice(2, 12);
-                        update(patch);
-                      },
+                      onChange: (e) => update({ gstNumber: cleanId(e.target.value, 15) }),
                     })}
                   />
                   <p className="text-xs text-gray-500 mt-1">Optional. Verify it after the company is created.</p>
                   <FieldError message={errors.gstNumber} />
                 </div>
                 <div>
-                  <label className="text-sm text-slate-600">PAN Number</label>
+                  <label className="text-sm text-slate-600">TAN Number</label>
                   <IconInput
                     icon={FileText}
                     maxLength={10}
-                    placeholder="ABCDE1234F"
+                    placeholder="DELA12345B"
                     className="uppercase"
-                    {...field("panNumber", {
-                      onChange: (e) =>
-                        update({ panNumber: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) }),
+                    {...field("tanNumber", {
+                      onChange: (e) => update({ tanNumber: cleanId(e.target.value, 10) }),
                     })}
                   />
-                  <FieldError message={errors.panNumber} />
+                  <FieldError message={errors.tanNumber} />
+                </div>
+                <div>
+                  <label className="text-sm text-slate-600">CIN</label>
+                  <IconInput
+                    icon={FileText}
+                    maxLength={21}
+                    placeholder="U72900KA2015PTC123456"
+                    className="uppercase"
+                    {...field("cinNumber", {
+                      onChange: (e) => update({ cinNumber: cleanId(e.target.value, 21) }),
+                    })}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Optional. 21-character Corporate Identification Number.</p>
+                  <FieldError message={errors.cinNumber} />
                 </div>
               </>
             )}

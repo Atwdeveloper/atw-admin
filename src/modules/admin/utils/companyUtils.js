@@ -70,6 +70,22 @@ export const confirmCompanyStatus = async ({ status, label, subject = "this comp
 // Formats.
 export const GST_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+// TAN: 4 letters, 5 digits, 1 letter (e.g. DELA12345B).
+export const TAN_REGEX = /^[A-Z]{4}[0-9]{5}[A-Z]$/;
+// CIN (21 chars): listing L/U, 5-digit industry code, 2-letter state,
+// 4-digit year, 3-letter ownership type, 6-digit registration number.
+export const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
+const CIN_OWNERSHIP_TYPES = ["PLC", "PTC", "GOI", "SGC", "FLC", "GAP", "GAT", "NPL", "ULL", "ULT", "OPC", "FTC"];
+
+// Error message for an invalid CIN, or null when it's valid.
+export const validateCin = (cin) => {
+  if (cin.length !== 21) return "CIN must be exactly 21 characters";
+  if (!CIN_REGEX.test(cin)) return "Enter a valid CIN (e.g. U72900KA2015PTC123456)";
+  const year = Number(cin.slice(8, 12));
+  if (year < 1850 || year > new Date().getFullYear()) return "CIN has an invalid year of incorporation";
+  if (!CIN_OWNERSHIP_TYPES.includes(cin.slice(12, 15))) return "CIN has an unknown company type (e.g. PTC, PLC, OPC)";
+  return null;
+};
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const PINCODE_REGEX = /^[1-9][0-9]{5}$/;
 

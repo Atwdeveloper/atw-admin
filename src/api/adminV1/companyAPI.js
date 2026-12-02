@@ -10,7 +10,7 @@ import javaApi, { unwrap } from "../javaApi";
 //   ACTIVE <-> SUSPENDED. A reason is required for SUSPENDED/REJECTED.
 //   SUSPENDED/REJECTED disables every login account of the company.
 // - Delete is a soft delete and is refused while the company is ACTIVE.
-// - GST/PAN come back masked unless the caller holds company.view_sensitive.
+// - GST/TAN/CIN come back masked unless the caller holds company.view_sensitive.
 //   They can only be set on create — there is no endpoint to change them.
 // - Bulk endpoints process each id independently: { successCount, failures: [{ id, reason }] }.
 
@@ -32,12 +32,12 @@ export const getCompaniesAPI = (params = {}, options = {}) =>
     .get(BASE, { params, paramsSerializer: repeatParams, signal: options.signal })
     .then(unwrap);
 
-// CompanyResponse { id, companyCode, name, industryId, gstNumber, panNumber,
+// CompanyResponse { id, companyCode, name, industryId, gstNumber, tanNumber, cinNumber,
 //   gstVerifiedAt, gstVerificationRef, status, statusReason,
 //   owner: { id, name, email }, addresses: CompanyAddress[], createdAt }
 export const getCompanyAPI = (id) => javaApi.get(`${BASE}/${id}`).then(unwrap);
 
-// body: { name, industryId, gstNumber?, panNumber?, addresses?: [address + addressType],
+// body: { name, industryId, gstNumber?, tanNumber?, cinNumber?, addresses?: [address + addressType],
 //         ownerName, ownerEmail, ownerPhone? }
 // Also creates the OWNER login account and emails them an invite.
 export const createCompanyAPI = (body) => javaApi.post(BASE, body).then(unwrap);
