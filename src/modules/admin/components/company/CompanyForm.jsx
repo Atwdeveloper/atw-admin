@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import Swal from "sweetalert2";
 import { AlertCircle, Building2, Mail, Phone, User, FileText, Hash, ShieldCheck, Lock } from "lucide-react";
 import { useNavigate } from "@/lib/navigation";
+import { useAuthContext } from "../../../../common/context/AuthContext";
 import { containerVariants, itemVariants } from "../../../../common/utils/motionVariants";
 import Loader from "../../../../common/components/Loader";
 import useUnsavedChangesWarning from "../../../../common/hooks/useUnsavedChangesWarning";
@@ -42,6 +43,9 @@ const EMPTY = {
   ownerEmail: "",
   ownerPhone: "",
 };
+
+// Tax identifiers. Set on create; afterwards only a super admin can change them.
+const TAX_FIELDS = ["gstNumber", "tanNumber", "cinNumber"];
 
 // Uppercase, letters/digits only, capped at max length.
 const cleanId = (value, max) => value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, max);
@@ -100,6 +104,9 @@ const withPrimary = (list, primaryKey) => list.map((a) => ({ ...a, primary: a._k
 const CompanyForm = ({ mode = "create", companyId }) => {
   const isEdit = mode === "edit";
   const navigate = useNavigate();
+  const { user } = useAuthContext();
+  // In edit mode only a super admin may change GST/TAN/CIN.
+  const canEditTaxIds = !isEdit || !!user?.superAdmin;
 
   const [form, setForm] = useState(EMPTY);
   const [initialForm, setInitialForm] = useState(EMPTY);
@@ -136,7 +143,14 @@ const CompanyForm = ({ mode = "create", companyId }) => {
     getCompanyAPI(companyId)
       .then((c) => {
         if (cancelled) return;
-        const loaded = { ...EMPTY, name: c.name || "", industryId: c.industryId || "" };
+        const loaded = {
+          ...EMPTY,
+          name: c.name || "",
+          industryId: c.industryId || "",
+          gstNumber: c.gstNumber || "",
+          tanNumber: c.tanNumber || "",
+          cinNumber: c.cinNumber || "",
+        };
         setCompany(c);
         setForm(loaded);
         setInitialForm(loaded);
@@ -176,15 +190,21 @@ const CompanyForm = ({ mode = "create", companyId }) => {
     const e = {};
     if (!form.name.trim()) e.name = "Company name is required";
     if (!form.industryId) e.industryId = "Industry is required";
-    if (!isEdit) {
-      if (form.gstNumber && !GST_REGEX.test(form.gstNumber)) e.gstNumber = "Enter a valid 15-character GSTIN";
-      if (form.tanNumber && !TAN_REGEX.test(form.tanNumber)) e.tanNumber = "Enter a valid TAN (e.g. DELA12345B)";
-      if (form.cinNumber) {
+    if (canEditTaxIds) {
+      // In edit mode, only check what was changed (values on file may be masked).
+      const check = (name) => !isEdit || form[name] !== initialForm[name];
+      if (check("gstNumber") && form.gstNumber && !GST_REGEX.test(form.gstNumber))
+        e.gstNumber = "Enter a valid 15-character GSTIN";
+      if (check("tanNumber") && form.tanNumber && !TAN_REGEX.test(form.tanNumber))
+        e.tanNumber = "Enter a valid TAN (e.g. DELA12345B)";
+      if (check("cinNumber") && form.cinNumber) {
         const cinError = validateCin(form.cinNumber);
         if (cinError) e.cinNumber = cinError;
       }
-      if (!form.ownerName.trim()) e.ownerName = "Owner name is required";
-      if (!form.ownerEmail.trim()) e.ownerEmail = "Owner email is required";
+    }
+    if (!isEdit) {
+      if (!form.ownerName.trim()) e.ownerName = "Contact name is required";
+      if (!form.ownerEmail.trim()) e.ownerEmail = "Contact email is required";
       else if (!EMAIL_REGEX.test(form.ownerEmail.trim())) e.ownerEmail = "Enter a valid email address";
       if (form.ownerPhone && !/^[6-9]\d{9}$/.test(form.ownerPhone)) e.ownerPhone = "Enter a valid 10-digit mobile number";
       if (addresses.length === 0) e.addresses = "Add at least the registered office address";
@@ -219,7 +239,24 @@ const CompanyForm = ({ mode = "create", companyId }) => {
           navigate("/admin/company/listing");
           return;
         }
-        await updateCompanyAPI(companyId, { name: form.name.trim(), industryId: form.industryId });
+        const body = { name: form.name.trim(), industryId: form.industryId };
+        // Super admin: send only the tax ids that changed (null clears one).
+        if (canEditTaxIds) {
+          TAX_FIELDS.forEach((name) => {
+            if (form[name] !== initialForm[name]) body[name] = form[name] || null;
+          });
+        }
+        if (body.gstNumber !== undefined && company?.gstVerifiedAt) {
+          const ok = await Swal.fire({
+            icon: "warning",
+            title: "Change the verified GST number?",
+            text: "The new GST number will need to be verified again.",
+            showCancelButton: true,
+            confirmButtonText: "Yes, change it",
+          });
+          if (!ok.isConfirmed) return;
+        }
+        await updateCompanyAPI(companyId, body);
         setLeaving(true);
         await Swal.fire({ icon: "success", title: "Company Updated", timer: 1600, showConfirmButton: false });
       } else {
@@ -238,7 +275,7 @@ const CompanyForm = ({ mode = "create", companyId }) => {
         await Swal.fire({
           icon: "success",
           title: "Company Added",
-          html: `<b>${created.companyCode}</b> has been created as <b>Pending Verification</b>.<br/>An invite email has been sent to the owner.`,
+          html: `<b>${created.companyCode}</b> has been created as <b>Pending Verification</b>.<br/>An invite email has been sent to the contact.`,
         });
       }
       navigate("/admin/company/listing");
@@ -252,7 +289,7 @@ const CompanyForm = ({ mode = "create", companyId }) => {
   const handleReset = async () => {
     const result = await Swal.fire({
       title: isEdit ? "Reset changes?" : "Reset form?",
-      text: isEdit ? "Name and industry go back to what's saved." : "Everything you've entered will be cleared.",
+      text: isEdit ? "All fields go back to what's saved." : "Everything you've entered will be cleared.",
       icon: "warning",
       showCancelButton: true,
       confirmButtonText: "Yes, reset",
@@ -415,89 +452,101 @@ const CompanyForm = ({ mode = "create", companyId }) => {
                   <label className="text-sm text-slate-600">Created On</label>
                   <ReadOnly icon={Hash} value={formatDate(company?.createdAt, true)} />
                 </div>
-                <div>
-                  <label className="text-sm text-slate-600">GST Number</label>
-                  <ReadOnly icon={FileText} value={company?.gstNumber} />
-                  {company?.gstVerifiedAt ? (
-                    <p className="text-xs text-green-700 mt-1 flex items-center gap-1">
-                      <ShieldCheck size={14} /> Verified on {formatDate(company.gstVerifiedAt)}
-                    </p>
-                  ) : (
-                    company?.gstNumber && (
-                      <p className="text-xs text-gray-500 mt-1">Not verified — verify it from the company's details view.</p>
-                    )
-                  )}
-                </div>
-                <div>
-                  <label className="text-sm text-slate-600">TAN Number</label>
-                  <ReadOnly icon={FileText} value={company?.tanNumber} />
-                </div>
-                <div>
-                  <label className="text-sm text-slate-600">CIN</label>
-                  <ReadOnly icon={FileText} value={company?.cinNumber} />
-                </div>
-                <p className="md:col-span-2 text-xs text-gray-500 flex items-center gap-1">
-                  <Lock size={12} /> GST, TAN and CIN can only be set when the company is created.
+              </>
+            ) : null}
+
+            {/* GST / TAN / CIN: inputs on create and for a super admin, read-only otherwise */}
+            <div>
+              <label className="text-sm text-slate-600">GST Number</label>
+              {canEditTaxIds ? (
+                <IconInput
+                  icon={FileText}
+                  maxLength={15}
+                  placeholder="22AAAAA0000A1Z5"
+                  className="uppercase"
+                  {...field("gstNumber", {
+                    onChange: (e) => update({ gstNumber: cleanId(e.target.value, 15) }),
+                  })}
+                />
+              ) : (
+                <ReadOnly icon={FileText} value={company?.gstNumber} />
+              )}
+              {!isEdit ? (
+                <p className="text-xs text-gray-500 mt-1">Optional. Verify it after the company is created.</p>
+              ) : company?.gstVerifiedAt && form.gstNumber === initialForm.gstNumber ? (
+                <p className="text-xs text-green-700 mt-1 flex items-center gap-1">
+                  <ShieldCheck size={14} /> Verified on {formatDate(company.gstVerifiedAt)}
                 </p>
-              </>
-            ) : (
-              <>
-                <div>
-                  <label className="text-sm text-slate-600">GST Number</label>
-                  <IconInput
-                    icon={FileText}
-                    maxLength={15}
-                    placeholder="22AAAAA0000A1Z5"
-                    className="uppercase"
-                    {...field("gstNumber", {
-                      onChange: (e) => update({ gstNumber: cleanId(e.target.value, 15) }),
-                    })}
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Optional. Verify it after the company is created.</p>
-                  <FieldError message={errors.gstNumber} />
-                </div>
-                <div>
-                  <label className="text-sm text-slate-600">TAN Number</label>
-                  <IconInput
-                    icon={FileText}
-                    maxLength={10}
-                    placeholder="DELA12345B"
-                    className="uppercase"
-                    {...field("tanNumber", {
-                      onChange: (e) => update({ tanNumber: cleanId(e.target.value, 10) }),
-                    })}
-                  />
-                  <FieldError message={errors.tanNumber} />
-                </div>
-                <div>
-                  <label className="text-sm text-slate-600">CIN</label>
-                  <IconInput
-                    icon={FileText}
-                    maxLength={21}
-                    placeholder="U72900KA2015PTC123456"
-                    className="uppercase"
-                    {...field("cinNumber", {
-                      onChange: (e) => update({ cinNumber: cleanId(e.target.value, 21) }),
-                    })}
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Optional. 21-character Corporate Identification Number.</p>
-                  <FieldError message={errors.cinNumber} />
-                </div>
-              </>
+              ) : (
+                form.gstNumber && (
+                  <p className="text-xs text-gray-500 mt-1">Not verified — verify it from the company's details view.</p>
+                )
+              )}
+              <FieldError message={errors.gstNumber} />
+            </div>
+            <div>
+              <label className="text-sm text-slate-600">TAN Number</label>
+              {canEditTaxIds ? (
+                <IconInput
+                  icon={FileText}
+                  maxLength={10}
+                  placeholder="DELA12345B"
+                  className="uppercase"
+                  {...field("tanNumber", {
+                    onChange: (e) => update({ tanNumber: cleanId(e.target.value, 10) }),
+                  })}
+                />
+              ) : (
+                <ReadOnly icon={FileText} value={company?.tanNumber} />
+              )}
+              <FieldError message={errors.tanNumber} />
+            </div>
+            <div>
+              <label className="text-sm text-slate-600">CIN</label>
+              {canEditTaxIds ? (
+                <IconInput
+                  icon={FileText}
+                  maxLength={21}
+                  placeholder="U72900KA2015PTC123456"
+                  className="uppercase"
+                  {...field("cinNumber", {
+                    onChange: (e) => update({ cinNumber: cleanId(e.target.value, 21) }),
+                  })}
+                />
+              ) : (
+                <ReadOnly icon={FileText} value={company?.cinNumber} />
+              )}
+              {!isEdit && (
+                <p className="text-xs text-gray-500 mt-1">Optional. 21-character Corporate Identification Number.</p>
+              )}
+              <FieldError message={errors.cinNumber} />
+            </div>
+            {isEdit && (
+              <p className="md:col-span-2 text-xs text-gray-500 flex items-center gap-1">
+                {user?.superAdmin ? (
+                  <>
+                    <ShieldCheck size={12} /> As a super admin you can change GST, TAN and CIN.
+                  </>
+                ) : (
+                  <>
+                    <Lock size={12} /> Only a super admin can change GST, TAN and CIN.
+                  </>
+                )}
+              </p>
             )}
           </div>
         </CardShell>
 
         {/* OWNER */}
-        <CardShell title="Owner Account">
+        <CardShell title="Contact Details">
           {isEdit ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-6">
               <div>
-                <label className="text-sm text-slate-600">Owner Name</label>
+                <label className="text-sm text-slate-600">Contact Name</label>
                 <ReadOnly icon={User} value={company?.owner?.name} />
               </div>
               <div>
-                <label className="text-sm text-slate-600">Owner Email</label>
+                <label className="text-sm text-slate-600">Contact Email</label>
                 <ReadOnly icon={Mail} value={company?.owner?.email} />
               </div>
             </div>
@@ -505,20 +554,20 @@ const CompanyForm = ({ mode = "create", companyId }) => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-6">
               <div>
                 <label className="text-sm text-slate-600">
-                  Owner Name <span className="text-red-500">*</span>
+                  Contact Name <span className="text-red-500">*</span>
                 </label>
                 <IconInput icon={User} maxLength={150} placeholder="Full name" {...field("ownerName")} />
                 <FieldError message={errors.ownerName} />
               </div>
               <div>
                 <label className="text-sm text-slate-600">
-                  Owner Email <span className="text-red-500">*</span>
+                  Contact Email <span className="text-red-500">*</span>
                 </label>
-                <IconInput icon={Mail} type="email" maxLength={254} placeholder="owner@company.com" {...field("ownerEmail")} />
+                <IconInput icon={Mail} type="email" maxLength={254} placeholder="contact@company.com" {...field("ownerEmail")} />
                 <FieldError message={errors.ownerEmail} />
               </div>
               <div>
-                <label className="text-sm text-slate-600">Owner Mobile</label>
+                <label className="text-sm text-slate-600">Contact Mobile</label>
                 <IconInput
                   icon={Phone}
                   inputMode="numeric"
@@ -531,7 +580,7 @@ const CompanyForm = ({ mode = "create", companyId }) => {
                 <FieldError message={errors.ownerPhone} />
               </div>
               <p className="md:col-span-3 text-xs text-gray-500">
-                An owner login account is created with the company, and an invite email is sent to this address.
+                A login account is created for this contact with the company, and an invite email is sent to this address.
               </p>
             </div>
           )}

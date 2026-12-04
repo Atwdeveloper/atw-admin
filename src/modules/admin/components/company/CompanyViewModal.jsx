@@ -18,6 +18,7 @@ import {
   CreditCard,
   Barcode,
   FileCheck,
+  Hash,
 } from "lucide-react";
 import { useNavigate } from "@/lib/navigation";
 import { useState, useEffect, useCallback } from "react";
@@ -244,8 +245,13 @@ const CompanyViewModal = ({ companyId, isOpen, onClose, onCompanyChanged, indust
                           />
                           <DetailItem
                             icon={<CreditCard size={16} />}
-                            label="PAN Number"
-                            value={company.panNumber || "Not Provided"}
+                            label="TAN Number"
+                            value={company.tanNumber || "Not Provided"}
+                          />
+                          <DetailItem
+                            icon={<Hash size={16} />}
+                            label="CIN"
+                            value={company.cinNumber || "Not Provided"}
                           />
                           <DetailItem
                             icon={<ShieldCheck size={16} />}

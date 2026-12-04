@@ -42,7 +42,9 @@ export const getCompanyAPI = (id) => javaApi.get(`${BASE}/${id}`).then(unwrap);
 // Also creates the OWNER login account and emails them an invite.
 export const createCompanyAPI = (body) => javaApi.post(BASE, body).then(unwrap);
 
-// body: { name, industryId } — nothing else is editable here.
+// body: { name, industryId, gstNumber?, tanNumber?, cinNumber? }. The form sends
+// the tax ids (only changed ones, null to clear) for a super admin only.
+// NOTE: the backend's UpdateCompanyRequest currently takes name/industryId only.
 export const updateCompanyAPI = (id, body) => javaApi.put(`${BASE}/${id}`, body).then(unwrap);
 
 // filters: { ids? } or the list's filter fields. Returns an .xlsx Blob.
