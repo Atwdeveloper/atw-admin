@@ -51,8 +51,9 @@ const DressOrderModal = ({
                   Dress Order Details
                 </h2>
 
-                <p className="text-amber-100">
-                  Order #{order?.order_number || "-"}
+                <p className="text-amber-100 flex items-center gap-1.5">
+                  <ReceiptText className="w-4 h-4" />
+                  Order {order?.order_number || "-"}
                 </p>
               </div>
             </div>

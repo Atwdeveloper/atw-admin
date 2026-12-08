@@ -10,6 +10,7 @@ import {
   IndianRupee,
   MapPin,
   Calendar,
+  Tag,
 } from "lucide-react";
 
 const JobOpeningViewModal = ({
@@ -207,8 +208,14 @@ const JobOpeningViewModal = ({
                     <Briefcase className="w-8 h-8 text-blue-600" />
                   </div>
                   <div>
-                    <h3 className="text-2xl font-bold text-gray-900">
-                      {job.designation?.name || "Job Opening"} #{job.id}
+                    <h3 className="text-2xl font-bold text-gray-900 flex items-center flex-wrap gap-2">
+                      {job.designation?.name || "Job Opening"}
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-sm font-medium"
+                        title="Job opening ID"
+                      >
+                        <Tag size={14} /> {job.id}
+                      </span>
                     </h3>
                     <div className="flex items-center flex-wrap gap-2 mt-2">
                       <span

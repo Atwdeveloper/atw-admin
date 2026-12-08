@@ -34,6 +34,18 @@ import {
   BarChart3,
   Clock,
   ScanFace,
+  RefreshCw,
+  SlidersHorizontal,
+  CalendarCheck,
+  ClipboardList,
+  CalendarHeart,
+  Wallet,
+  Settings2,
+  Receipt,
+  AlertTriangle,
+  MinusCircle,
+  Lock,
+  FileSpreadsheet,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@/lib/navigation";
 import { useState, useEffect } from "react";
@@ -68,21 +80,29 @@ const menuItems = [
     ],
   },
   {
-    id: "vacancy",
+    // Java vacancy module. No parent permission — shown when any sub-item is allowed.
+    id: "vacancies",
     label: "Vacancy",
     icon: BriefcaseIcon,
-    path: "/admin/vacancy-listing",
-    requiredPermission: { module: "vacancy", action: "view" },
-
+    path: "/admin/vacancies",
     subItems: [
       {
-        label: "All Vacancy",
-        path: "/admin/vacancy-listing",
+        label: "Vacancy Listing",
+        path: "/admin/vacancies",
         icon: List,
-        requiredPermission: {
-          module: "vacancy",
-          action: "view",
-        },
+        requiredPermission: { module: "vacancy", action: "view" },
+      },
+      {
+        label: "Refill Signals",
+        path: "/admin/vacancies/refill-signals",
+        icon: RefreshCw,
+        requiredPermission: { module: "vacancy_refill", action: "view" },
+      },
+      {
+        label: "Field Config",
+        path: "/admin/vacancies/field-config",
+        icon: SlidersHorizontal,
+        requiredPermission: { module: "vacancy", action: "manage_field_config" },
       },
     ],
   },
@@ -105,14 +125,94 @@ const menuItems = [
     id: "attendance",
     label: "Attendance",
     icon: Clock,
-    path: "/admin/attendance/face-enroll",
-    requiredPermission: { module: "faceauth", action: "view" },
+    path: "/admin/attendance/daily",
     subItems: [
+      {
+        label: "Daily Attendance",
+        path: "/admin/attendance/daily",
+        icon: CalendarCheck,
+        requiredPermission: { module: "attendance", action: "view" },
+      },
+      {
+        label: "Monthly Register",
+        path: "/admin/attendance/monthly",
+        icon: ClipboardList,
+        requiredPermission: { module: "attendance", action: "view" },
+      },
+      {
+        label: "Leave Applications",
+        path: "/admin/attendance/leave",
+        icon: CalendarHeart,
+        requiredPermission: { module: "leave_application", action: "view" },
+      },
+      {
+        label: "EL Balance",
+        path: "/admin/attendance/el-balance",
+        icon: Wallet,
+        requiredPermission: { module: "leave_application", action: "el_balance_manage" },
+      },
+      {
+        label: "Company Settings",
+        path: "/admin/attendance/settings",
+        icon: Settings2,
+        requiredPermission: { module: "attendance", action: "view" },
+      },
       {
         label: "Face Enroll",
         path: "/admin/attendance/face-enroll",
         icon: ScanFace,
         requiredPermission: { module: "faceauth", action: "view" },
+      },
+    ],
+  },
+  {
+    // Java payroll module. No parent permission — shown when any sub-item is allowed.
+    id: "payroll",
+    label: "Payroll",
+    icon: Banknote,
+    path: "/admin/payroll/credits",
+    subItems: [
+      {
+        label: "Payroll Credits",
+        path: "/admin/payroll/credits",
+        icon: Receipt,
+        requiredPermission: { module: "payroll", action: "view_credits" },
+      },
+      {
+        label: "Anomalies",
+        path: "/admin/payroll/anomalies",
+        icon: AlertTriangle,
+        requiredPermission: { module: "payroll", action: "manage_anomalies" },
+      },
+      {
+        label: "Deductions",
+        path: "/admin/payroll/deductions",
+        icon: MinusCircle,
+        requiredPermission: { module: "deduction", action: "view" },
+      },
+      {
+        label: "Month Close",
+        path: "/admin/payroll/month-close",
+        icon: Lock,
+        requiredPermission: { module: "payroll", action: "close_month" },
+      },
+      {
+        label: "Payroll Reports",
+        path: "/admin/payroll/reports",
+        icon: FileSpreadsheet,
+        requiredPermission: { module: "payroll", action: "view_reports" },
+      },
+      {
+        label: "Configuration",
+        path: "/admin/payroll/configuration",
+        icon: Settings,
+        // Visible when any one of the four configuration resources is viewable.
+        anyOf: [
+          { module: "payroll_rate", action: "view" },
+          { module: "payroll_setting", action: "view" },
+          { module: "pay_component", action: "view" },
+          { module: "pay_component_statutory_mapping", action: "view" },
+        ],
       },
     ],
   },
@@ -403,7 +503,9 @@ const menuItems = [
 ];
 
 // Only these sections run on the new Java backend so far.
-const ADMIN_V1_SECTIONS = ["company", "worker", "attendance", "staff", "roles", "industries", "minimum-wage"];
+const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "staff", "roles", "industries", "minimum-wage"];
+// Sections whose every page lives under /admin/<id>/ — keep their dropdown open on any of them.
+const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll"];
 const visibleMenuItems = LEGACY_ADMIN_FEATURES
   ? menuItems
   : menuItems.filter((item) => ADMIN_V1_SECTIONS.includes(item.id));
@@ -592,6 +694,12 @@ export default function Sidebar({ isOpen, onClose }) {
       return;
     }
 
+    const prefixSection = PREFIX_SECTIONS.find((id) => location.pathname.startsWith(`/admin/${id}/`) || location.pathname === `/admin/${id}`);
+    if (prefixSection) {
+      setOpenDropdown(prefixSection);
+      return;
+    }
+
     const activeParent = menuItems.find((item) =>
       item.subItems?.some((sub) => {
         // For menu items that have the same base path as parent, check exact match
@@ -704,6 +812,9 @@ export default function Sidebar({ isOpen, onClose }) {
 
         const filteredSubItems =
           item.subItems?.filter((sub) => {
+            if (sub.anyOf) {
+              return sub.anyOf.some((p) => hasPermission(p.module, p.action));
+            }
             if (sub.requiredPermission) {
               if (Array.isArray(sub.requiredPermission.action)) {
                 return sub.requiredPermission.action.some((act) =>
@@ -835,7 +946,9 @@ export default function Sidebar({ isOpen, onClose }) {
                         (sub.label === "Worker Listing" &&
                           isWorkerListingActive()) ||
                         (sub.label === "Staff Listing" &&
-                          isStaffListingActive());
+                          isStaffListingActive()) ||
+                        (sub.label === "Vacancy Listing" &&
+                          /^\/admin\/vacancies\/(add|edit\/|[^/]+\/workers)/.test(location.pathname));
 
                       return (
                         <Tooltip key={sub.path} content={sub.label}>

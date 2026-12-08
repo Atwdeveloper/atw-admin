@@ -16,7 +16,8 @@ import {
   Edit2,
   FileText,
   Fingerprint,
-  Hash,
+  Building,
+  MapPinned,
   Landmark,
   Loader2,
   Lock,
@@ -236,7 +237,7 @@ const StaffViewModal = ({ staff, isOpen, onClose }) => {
                           </div>
                           <DetailItem icon={<Building2 size={16} />} label="City" value={places?.cityName} />
                           <DetailItem icon={<Navigation size={16} />} label="State" value={places?.stateName} />
-                          <DetailItem icon={<Hash size={16} />} label="Pincode" value={address?.pincode} />
+                          <DetailItem icon={<MapPinned size={16} />} label="Pincode" value={address?.pincode} />
                         </div>
                       </Card>
 
@@ -277,7 +278,7 @@ const StaffViewModal = ({ staff, isOpen, onClose }) => {
                             value={bank?.accountNumber}
                             mono
                           />
-                          <DetailItem icon={<Hash size={16} />} label="IFSC Code" value={bank?.ifscCode} mono />
+                          <DetailItem icon={<Building size={16} />} label="IFSC Code" value={bank?.ifscCode} mono />
                         </div>
                       </Card>
                     </>
