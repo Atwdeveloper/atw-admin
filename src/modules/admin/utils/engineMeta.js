@@ -21,6 +21,7 @@ import {
   Lock,
   LogOut,
   MinusCircle,
+  PackageCheck,
   PartyPopper,
   PenLine,
   RefreshCw,
@@ -33,6 +34,7 @@ import {
   Tag,
   Timer,
   TrendingDown,
+  Truck,
   User,
   UserCheck,
   UserCog,
@@ -168,6 +170,19 @@ export const ANOMALY_RESOLVED_META = {
   false: m("Open", "danger", AlertTriangle),
   true: m("Resolved", "neutral", CheckCircle2),
 };
+// ---- Uniform ---------------------------------------------------------------------------
+export const UNIFORM_ORDER_STATUS_META = {
+  ORDERED: m("Ordered", "warning", Clock, "Waiting for admin approval"),
+  APPROVED: m("Approved", "info", CheckCircle2, "Approved — ready to dispatch"),
+  DISPATCHED: m("Dispatched", "progress", Truck, "On its way — can no longer be cancelled"),
+  RECEIVED: m("Received", "success", PackageCheck, "Worker confirmed receipt"),
+  CANCELLED: m("Cancelled", "danger", Ban),
+};
+export const UNIFORM_SETTING_META = {
+  MIN_DAYS_WORKED_FOR_FIRST_FREE: { label: "Days worked for first free uniform", unit: "days" },
+  FREE_UNITS_PER_YEAR: { label: "Free units per calendar year", unit: "units" },
+};
+
 export const ACTIVE_STATUS_META = {
   ACTIVE: m("Active", "success", CheckCircle2),
   INACTIVE: m("Inactive", "neutral", MinusCircle),

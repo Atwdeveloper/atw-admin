@@ -46,6 +46,8 @@ import {
   MinusCircle,
   Lock,
   FileSpreadsheet,
+  Gift,
+  Tags,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@/lib/navigation";
 import { useState, useEffect } from "react";
@@ -213,6 +215,39 @@ const menuItems = [
           { module: "pay_component", action: "view" },
           { module: "pay_component_statutory_mapping", action: "view" },
         ],
+      },
+    ],
+  },
+  {
+    // Java uniform / dress-order module. No parent permission — shown when any sub-item is allowed.
+    id: "uniform",
+    label: "Uniform",
+    icon: Shirt,
+    path: "/admin/uniform/orders",
+    subItems: [
+      {
+        label: "Uniform Orders",
+        path: "/admin/uniform/orders",
+        icon: ShoppingCart,
+        requiredPermission: { module: "uniform_order", action: "view" },
+      },
+      {
+        label: "Worker Eligibility",
+        path: "/admin/uniform/eligibility",
+        icon: Gift,
+        requiredPermission: { module: "uniform_order", action: "view" },
+      },
+      {
+        label: "Catalog",
+        path: "/admin/uniform/catalog",
+        icon: Tags,
+        requiredPermission: { module: "uniform_catalog", action: "view" },
+      },
+      {
+        label: "Settings",
+        path: "/admin/uniform/settings",
+        icon: Settings2,
+        requiredPermission: { module: "uniform_setting", action: "view" },
       },
     ],
   },
@@ -503,9 +538,9 @@ const menuItems = [
 ];
 
 // Only these sections run on the new Java backend so far.
-const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "staff", "roles", "industries", "minimum-wage"];
+const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "uniform", "staff", "roles", "industries", "minimum-wage"];
 // Sections whose every page lives under /admin/<id>/ — keep their dropdown open on any of them.
-const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll"];
+const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll", "uniform"];
 const visibleMenuItems = LEGACY_ADMIN_FEATURES
   ? menuItems
   : menuItems.filter((item) => ADMIN_V1_SECTIONS.includes(item.id));
