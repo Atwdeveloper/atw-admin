@@ -48,6 +48,8 @@ const TABS = [
   { key: "table", label: "All Vacancies", icon: Table2 },
   { key: "alerts", label: "Alerts", icon: AlertTriangle },
 ];
+// Only Overview is shown for now. Add keys back here to bring other tabs back.
+const VISIBLE_TABS = TABS.filter((t) => ["overview"].includes(t.key));
 
 const FILTERS = [
   { key: "month", label: "All months", format: monthLabel },
@@ -147,7 +149,7 @@ const Dashboard = ({ data }) => {
         <KpiTile icon={Hourglass} label="Avg Time to Fill" value={`${k.avgTtf} days`} hint="Posted to closed" tone="text-blue-700" />
       </div>
 
-      <Tabs tabs={TABS} value={tab} onChange={setTab} />
+      {VISIBLE_TABS.length > 1 && <Tabs tabs={VISIBLE_TABS} value={tab} onChange={setTab} />}
 
       {tab === "overview" && <Overview rows={rows} />}
       {tab === "paid" && <TopPaid rows={rows} />}
@@ -164,7 +166,7 @@ const Dashboard = ({ data }) => {
 // ---- Tabs -------------------------------------------------------------------
 
 const Overview = ({ rows }) => {
-  const [desigBy, setDesigBy] = useState("table");
+  const [desigBy, setDesigBy] = useState("demand");
   const designations = useMemo(() => {
     if (desigBy === "demand") return topBy(rows, "designation", 8);
     return groupStats(rows, "designation")
@@ -228,7 +230,7 @@ const PAID_BY = [
 ];
 
 const TopPaid = ({ rows }) => {
-  const [by, setBy] = useState("table");
+  const [by, setBy] = useState("designation");
   const stats = useMemo(() => groupStats(rows, by).filter((g) => g.count >= 3), [rows, by]);
   const label = PAID_BY.find((p) => p.value === by).label;
   return (
