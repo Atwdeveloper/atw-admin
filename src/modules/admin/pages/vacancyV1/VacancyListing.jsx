@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Briefcase, Building2, Edit2, Eye, Layers, Plus, Rocket, Trash2, Users } from "lucide-react";
+import { BarChart3, Briefcase, Building2, Edit2, Eye, Layers, Plus, Rocket, Trash2, Users } from "lucide-react";
 import { useNavigate } from "@/lib/navigation";
 import { tableRowVariants } from "../../../../common/utils/motionVariants";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
@@ -97,6 +97,9 @@ const VacancyListing = () => {
           className="w-full sm:w-72 px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
         />
         <FilterToggle open={filtersVisible} onClick={() => setFiltersVisible((v) => !v)} />
+        <PrimaryButton tone="outline" icon={BarChart3} onClick={() => navigate("/admin/vacancies/demo-dash")}>
+          Demo Dash
+        </PrimaryButton>
         {can("create") && (
           <PrimaryButton icon={Plus} onClick={() => navigate("/admin/vacancies/add")}>
             <span className="hidden sm:inline">Add New Vacancy</span>

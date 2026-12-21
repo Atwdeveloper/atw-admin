@@ -106,6 +106,12 @@ const menuItems = [
         icon: SlidersHorizontal,
         requiredPermission: { module: "vacancy", action: "manage_field_config" },
       },
+      {
+        label: "Demo Dash",
+        path: "/admin/vacancies/demo-dash",
+        icon: BarChart3,
+        requiredPermission: { module: "vacancy", action: "view" },
+      },
     ],
   },
   {
