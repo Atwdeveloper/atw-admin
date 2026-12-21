@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDebounce } from "../../../common/hooks/useDebounce";
 import { useAuthContext } from "../../../common/context/AuthContext";
 import { getWorkerAPI } from "../../../api/adminV1/workerAPI";
@@ -19,7 +19,12 @@ export const usePagedList = ({ fetcher, filters, toQuery = (f) => f, pageSize = 
   const [totalRecords, setTotalRecords] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [sortConfig, setSortConfig] = useState(defaultSort || { key: null, direction: "asc" });
-  const debounced = useDebounce(filters, 500);
+  // Compare filters by value: a caller passing an inline object (`filters: { id }`)
+  // would otherwise look "changed" every render and refetch in an endless loop.
+  const filtersKey = JSON.stringify(filters);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableFilters = useMemo(() => filters, [filtersKey]);
+  const debounced = useDebounce(stableFilters, 500);
   const abortRef = useRef(null);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;

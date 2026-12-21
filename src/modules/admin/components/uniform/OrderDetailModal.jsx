@@ -8,6 +8,7 @@ import { useEntityNames } from "../../adminhooks/useEngineData";
 import { Card, DetailItem, EmptyState, Modal, ModalFooter, Notice, PageLoader, PrimaryButton, StatusBadge, showApiError } from "../engine/ui";
 import { UNIFORM_ORDER_STATUS_META, fmtDateTime, metaLabel, money } from "../../utils/engineMeta";
 import { availableActions, runOrderAction } from "./orderActions";
+import WorkerContactCard from "./WorkerContactCard";
 
 const shortId = (id) => (id ? `#${id.slice(0, 8).toUpperCase()}` : "");
 
@@ -116,6 +117,8 @@ const OrderDetailModal = ({ orderId, initialOrder = null, onClose, onChanged }) 
               value={Number(order.totalAmount) > 0 ? money(order.totalAmount) : <span className="text-green-700 font-semibold">Free (₹0.00)</span>}
             />
           </div>
+
+          <WorkerContactCard workerId={order.workerId} fallbackName={order.workerFullName} />
 
           {order.status === "CANCELLED" && (
             <Notice tone="danger" icon={Ban}>
