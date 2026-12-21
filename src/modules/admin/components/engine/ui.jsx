@@ -252,15 +252,26 @@ export const Pagination = ({ page, totalPages, onChange }) => {
   );
 };
 
+// Closer of the RowActions menu that is open right now. Each row keeps its own
+// `open` state, so opening one row's menu calls this to close the previous one:
+// only one ⋮ menu is ever shown at a time.
+let closeOpenRowMenu = null;
+
 // ⋮ row menu. items: [{ label, icon, onClick, danger?, tone?, divider?, hidden? }]
 export const RowActions = ({ items }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
+    const close = () => setOpen(false);
+    if (closeOpenRowMenu) closeOpenRowMenu();
+    closeOpenRowMenu = close;
     const onDown = (e) => !e.target.closest(".action-menu-container") && setOpen(false);
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      if (closeOpenRowMenu === close) closeOpenRowMenu = null;
+    };
   }, [open]);
   const visible = items.filter((i) => !i.hidden);
   if (!visible.length) return null;
