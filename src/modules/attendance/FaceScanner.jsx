@@ -725,7 +725,7 @@ const css = {
   stageDot:  { width:8, height:8, borderRadius:"50%", transition:"background .3s, box-shadow .3s" },
   stageLabel:{ fontSize:10.5, fontWeight:500, letterSpacing:.2, transition:"color .3s", whiteSpace:"nowrap" },
   camBox:    { position:"relative", aspectRatio:"4/3", borderRadius:14, overflow:"hidden", background:"#050810" },
-  video:     { width:"100%", height:"100%", objectFit:"cover", transform:"scaleX(-1)", display:"block" },
+  video:     { width:"100%", height:"100%", objectFit:"cover", display:"block" },
   uiLayer:   { position:"absolute", inset:0, display:"flex", alignItems:"center", justifyContent:"center", pointerEvents:"none" },
   ovalWrap:  { position:"relative", width:200, height:267 },
   corner:    { position:"absolute", width:24, height:24, border:"3px solid", borderRadius:5 },
