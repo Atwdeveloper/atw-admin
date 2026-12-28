@@ -33,7 +33,10 @@ export const catalogToModules = (catalog = []) =>
 export const groupCodes = (codes = [], modules = []) => {
   const grouped = new Map();
   codes.forEach((code) => {
-    const [module, action] = code.split(".");
+    // Split at the FIRST dot only: "workers.kyc.view" is module "workers", action "kyc.view".
+    const dot = code.indexOf(".");
+    const module = dot > 0 ? code.slice(0, dot) : "";
+    const action = dot > 0 ? code.slice(dot + 1) : "";
     if (!module || !action) return;
     if (!grouped.has(module)) {
       const known = modules.find((m) => m.module === module);
@@ -51,7 +54,10 @@ export const groupCodes = (codes = [], modules = []) => {
 export const codesToPermissionMap = (codes = []) => {
   if (codes.includes("*")) return { "*": true };
   return codes.reduce((map, code) => {
-    const [module, action] = code.split(".");
+    // First dot only, so "workers.kyc.view" -> { workers: ["kyc.view"] }.
+    const dot = code.indexOf(".");
+    const module = dot > 0 ? code.slice(0, dot) : "";
+    const action = dot > 0 ? code.slice(dot + 1) : "";
     if (module && action) (map[module] = map[module] || []).push(action);
     return map;
   }, {});

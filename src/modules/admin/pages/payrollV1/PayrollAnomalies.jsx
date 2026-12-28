@@ -33,7 +33,7 @@ import {
   toast,
 } from "../../components/engine/ui";
 import { CreditDetailModal } from "./PayrollCredits";
-import { ANOMALY_RESOLVED_META, ANOMALY_TYPE_META, ageing, fmtDateTime } from "../../utils/engineMeta";
+import { ANOMALY_RESOLVED_META, ANOMALY_TYPE_META, ageing, fmtDateTime, fmtMonth, humanizeEnum } from "../../utils/engineMeta";
 
 const DEFAULT = { companyId: "", workerId: "", anomalyType: "", resolved: "false" };
 const RESOLVED_OPTIONS = [
@@ -68,7 +68,7 @@ const ResolveModal = ({ row, open, onClose, onSaved, workerName }) => {
       busy={busy}
       icon={CheckCircle2}
       iconTone="bg-green-100 text-green-600"
-      title={`Resolve ${ANOMALY_TYPE_META[row.anomalyType]?.label}`}
+      title={`Resolve ${ANOMALY_TYPE_META[row.anomalyType]?.label || humanizeEnum(row.anomalyType)}`}
       subtitle={workerName}
       footer={
         <ModalFooter onCancel={onClose} busy={busy}>
@@ -171,9 +171,10 @@ const PayrollAnomalies = () => {
             <Td>{names.companyName(a.companyId)}</Td>
             <Td className="max-w-sm">
               <p className="text-sm text-gray-700">{a.details}</p>
+              {a.periodMonth && <p className="text-xs text-gray-400 mt-1">Payroll month: {fmtMonth(a.periodMonth)}</p>}
               {a.resolved && (
                 <p className="text-xs text-gray-400 mt-1">
-                  Resolved by {names.adminName(a.resolvedByAdminId)} · {fmtDateTime(a.resolvedAt)}
+                  {a.resolvedByAdminId ? `Resolved by ${names.adminName(a.resolvedByAdminId)}` : "Resolved automatically"} · {fmtDateTime(a.resolvedAt)}
                   {a.resolutionNote ? ` — “${a.resolutionNote}”` : ""}
                 </p>
               )}
@@ -183,7 +184,8 @@ const PayrollAnomalies = () => {
             <Td>
               <RowActions
                 items={[
-                  { label: "Resolve", icon: CheckCircle2, tone: "green", hidden: a.resolved, onClick: () => setResolveRow(a) },
+                  // MONTH_NET_NEGATIVE resolves by itself: a manual resolve is refused (422), so offer none.
+                  { label: "Resolve", icon: CheckCircle2, tone: "green", hidden: a.resolved || a.anomalyType === "MONTH_NET_NEGATIVE", onClick: () => setResolveRow(a) },
                   { label: "View Credit", icon: Receipt, hidden: !a.payrollCreditId || !hasPermission("payroll", "view_credits"), onClick: () => setCreditId(a.payrollCreditId) },
                 ]}
               />

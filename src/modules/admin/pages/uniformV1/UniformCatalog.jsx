@@ -32,6 +32,7 @@ import {
   Th,
   confirmAction,
   showApiError,
+  statusAction,
   toast,
 } from "../../components/engine/ui";
 import { ACTIVE_STATUS_META, money } from "../../utils/engineMeta";
@@ -338,9 +339,7 @@ const ResourceTab = ({ kind, dressTypes, onTypesChanged }) => {
                 items={[
                   { label: "Edit", icon: Pencil, hidden: !canEdit, onClick: () => setModal({ row: r }) },
                   {
-                    label: r.status === "ACTIVE" ? "Deactivate" : "Activate",
-                    icon: r.status === "ACTIVE" ? MinusCircle : CheckCircle2,
-                    tone: r.status === "ACTIVE" ? undefined : "green",
+                    ...(({ label, icon, tone }) => ({ label, icon, tone }))(statusAction(r.status === "ACTIVE")),
                     hidden: !canToggle,
                     onClick: () => toggleStatus(r),
                   },

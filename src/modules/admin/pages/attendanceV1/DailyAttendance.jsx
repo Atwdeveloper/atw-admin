@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Briefcase, CalendarCheck, CheckCircle2, ClipboardCheck, Clock3, Eye, Package, PenLine, Timer, Users } from "lucide-react";
+import { Briefcase, CalendarCheck, ClipboardCheck, Clock3, Eye, ListChecks, Package, PenLine, RotateCcw, Timer, Users } from "lucide-react";
+import { useNavigate } from "@/lib/navigation";
 import { tableRowVariants } from "../../../../common/utils/motionVariants";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
-import { APPROVAL_STATUSES, ATTENDANCE_STATUSES, getDailyAttendanceAPI, markForgottenCheckoutAPI } from "../../../../api/adminV1/attendanceAPI";
+import { ATTENDANCE_STATUSES, getAttendanceApprovalSummaryAPI, getDailyAttendanceAPI, markForgottenCheckoutAPI } from "../../../../api/adminV1/attendanceAPI";
 import { usePagedList } from "../../adminhooks/useEngineData";
 import { SelectFilter } from "../../components/worker/ListingFilters";
 import { CompanySelect, useCompanyVacancies } from "../../components/engine/pickers";
@@ -28,16 +29,10 @@ import {
   showApiError,
   toast,
 } from "../../components/engine/ui";
+import { AttendanceDetailModal, ManualEntryModal, RecordUnitsModal } from "../../components/attendanceV1/AttendanceModals";
+import { ApprovalChips, CreditedBadge, approvalOf } from "../../components/attendanceV1/ApprovalParts";
+import { CorrectDayDialog } from "../../components/attendanceV1/CorrectionParts";
 import {
-  ApproveAttendanceModal,
-  AttendanceDetailModal,
-  ManualEntryModal,
-  RecordUnitsModal,
-  approveUnits,
-} from "../../components/attendanceV1/AttendanceModals";
-import {
-  APPROVAL_REASON_META,
-  APPROVAL_STATUS_META,
   ATTENDANCE_STATUS_META,
   ENTRY_METHOD_META,
   VACANCY_TYPE_LABELS,
@@ -46,12 +41,13 @@ import {
   todayISO,
 } from "../../utils/engineMeta";
 
-const DEFAULT = { attendanceDate: todayISO(), companyId: "", vacancyId: "", status: "", approvalStatus: "" };
+const DEFAULT = { attendanceDate: todayISO(), companyId: "", vacancyId: "", status: "" };
 const STATUS_OPTIONS = [{ key: "", label: "All Attendance" }, ...ATTENDANCE_STATUSES.map((s) => ({ key: s, label: ATTENDANCE_STATUS_META[s].label }))];
-const APPROVAL_OPTIONS = [{ key: "", label: "All Approvals" }, ...APPROVAL_STATUSES.map((s) => ({ key: s, label: APPROVAL_STATUS_META[s].label }))];
 
 const DailyAttendance = () => {
   const { hasPermission, loading: permLoading } = useAdminPermissions();
+  const navigate = useNavigate();
+  const [waiting, setWaiting] = useState(null);
   const [filters, setFilters] = useState(DEFAULT);
   const [filtersVisible, setFiltersVisible] = useState(true);
   const [modal, setModal] = useState(null); // { type, row }
@@ -68,26 +64,37 @@ const DailyAttendance = () => {
             vacancyId: f.vacancyId || undefined,
             companyId: f.vacancyId ? undefined : f.companyId || undefined,
             status: f.status || undefined,
-            approvalStatus: f.approvalStatus || undefined,
           }
         : null,
     errorTitle: "Failed to load attendance",
   });
+
+  // Pending decisions for the same company / vacancy: the queue is where they are decided.
+  const canView = !permLoading && hasPermission("attendance", "view");
+  useEffect(() => {
+    if (!canView) return;
+    let alive = true;
+    getAttendanceApprovalSummaryAPI({ companyId: filters.vacancyId ? undefined : filters.companyId || undefined, vacancyId: filters.vacancyId || undefined })
+      .then((r) => alive && setWaiting(r))
+      .catch(() => alive && setWaiting(null));
+    return () => {
+      alive = false;
+    };
+  }, [canView, filters.companyId, filters.vacancyId, list.rows]);
 
   if (!permLoading && !hasPermission("attendance", "view")) return <AccessDenied icon={CalendarCheck} message="You don't have permission to view attendance." />;
 
   const set = (k, v) => setFilters((p) => ({ ...p, [k]: v }));
   const vacancy = vacancies.find((v) => v.id === filters.vacancyId);
   const pieceRate = vacancy?.vacancyType === "PIECE_RATE";
-  const canApprove = hasPermission("attendance", "approve");
   const canManual = hasPermission("attendance", "manual_entry");
   const openPunches = list.rows.filter((r) => r.checkInAt && !r.checkOutAt).length;
-  const pending = list.rows.filter((r) => r.approvalStatus === "PENDING_APPROVAL" || r.unitsApprovalStatus === "PENDING_APPROVAL").length;
+  const queueLink = `/admin/attendance/approvals${filters.vacancyId ? `?vacancyId=${filters.vacancyId}` : filters.companyId ? `?companyId=${filters.companyId}` : ""}`;
 
   const flagForgotten = async (r) => {
     const ok = await confirmAction({
       title: "Flag forgotten check-out?",
-      html: `<p class="text-sm text-gray-700 text-left">${String(r.workerName).replace(/</g, "")} checked in at <b>${fmtTime(r.checkInAt)}</b> with no check-out. The check-out is pre-filled with the vacancy's <b>scheduled shift-end</b> and the day goes to approval — it always needs a different admin, and the time can only be corrected earlier.</p>`,
+      html: `<p class="text-sm text-gray-700 text-left">${String(r.workerName).replace(/</g, "")} checked in at <b>${fmtTime(r.checkInAt)}</b> with no check-out. The check-out is pre-filled with the vacancy's <b>scheduled shift-end</b> and the day goes to approval — it can't be rejected, only approved (a different admin may move the time earlier). The system also flags forgotten check-outs on its own within about an hour of the closing time.</p>`,
       confirmText: "Flag it",
     });
     if (!ok) return;
@@ -144,19 +151,21 @@ const DailyAttendance = () => {
           </select>
         </div>
         <SelectFilter options={STATUS_OPTIONS} value={filters.status} onChange={(v) => set("status", v)} width="w-48" />
-        <SelectFilter options={APPROVAL_OPTIONS} value={filters.approvalStatus} onChange={(v) => set("approvalStatus", v)} width="w-48" />
       </FilterPanel>
 
-      {(openPunches > 0 || pending > 0) && (
+      {(openPunches > 0 || waiting?.pending > 0) && (
         <div className="flex flex-wrap gap-3 mb-4">
-          {pending > 0 && (
+          {waiting?.pending > 0 && (
             <Notice tone="warning" icon={ClipboardCheck}>
-              <b>{pending}</b> record(s) on this page are waiting for approval.
+              <b>{waiting.pending}</b> request(s) are waiting for a decision{waiting.overdue ? ` (${waiting.overdue} overdue)` : ""}.{" "}
+              <button onClick={() => navigate(queueLink)} className="font-medium underline">
+                Open the approvals queue
+              </button>
             </Notice>
           )}
           {openPunches > 0 && (
             <Notice tone="info" icon={Clock3}>
-              <b>{openPunches}</b> open punch(es) with no check-out. Once the shift has clearly ended, flag them as forgotten check-outs — nothing does this automatically.
+              <b>{openPunches}</b> open punch(es) with no check-out. The system flags a forgotten check-out within about an hour after the shift closes; you can also flag one yourself.
             </Notice>
           )}
         </div>
@@ -168,12 +177,12 @@ const DailyAttendance = () => {
         isEmpty={list.rows.length === 0}
         emptyIcon={CalendarCheck}
         emptyTitle="No attendance recorded for this day."
-        emptyHint={filters.companyId || filters.status || filters.approvalStatus ? "Try clearing the filters." : undefined}
+        emptyHint={filters.companyId || filters.status ? "Try clearing the filters." : undefined}
         head={
           <>
             <Th>Worker</Th>
             <Th>Attendance</Th>
-            <Th>Approval</Th>
+            <Th>Approvals</Th>
             <Th>Check-in</Th>
             <Th>Check-out</Th>
             <Th>Overtime</Th>
@@ -203,13 +212,13 @@ const DailyAttendance = () => {
                 </p>
               </Td>
               <Td>
-                <StatusBadge meta={ATTENDANCE_STATUS_META} value={r.status} />
+                <div className="flex flex-col gap-1">
+                  <StatusBadge meta={ATTENDANCE_STATUS_META} value={r.status} />
+                  <CreditedBadge credited={r.credited} />
+                </div>
               </Td>
               <Td>
-                <div className="flex flex-col gap-1">
-                  <StatusBadge meta={APPROVAL_STATUS_META} value={r.approvalStatus} size="sm" />
-                  {r.approvalReason && <MetaTag meta={APPROVAL_REASON_META} value={r.approvalReason} />}
-                </div>
+                <ApprovalChips approvals={r.approvals} exclude={["UNITS"]} />
               </Td>
               <Td className="whitespace-nowrap">{fmtTime(r.checkInAt)}</Td>
               <Td className="whitespace-nowrap">
@@ -233,7 +242,10 @@ const DailyAttendance = () => {
                 {r.unitsCompleted != null ? (
                   <div className="flex flex-col gap-1">
                     <span className="font-medium">{r.unitsCompleted}</span>
-                    <StatusBadge meta={APPROVAL_STATUS_META} value={r.unitsApprovalStatus} size="sm" />
+                    <ApprovalChips approvals={r.approvals} only={["UNITS"]} />
+                    {approvalOf(r.approvals, "UNITS")?.approvedUnits != null && Number(approvalOf(r.approvals, "UNITS").approvedUnits) !== Number(r.unitsCompleted) && (
+                      <span className="text-[11px] text-slate-500">{approvalOf(r.approvals, "UNITS").approvedUnits} approved</span>
+                    )}
                   </div>
                 ) : (
                   "—"
@@ -243,10 +255,10 @@ const DailyAttendance = () => {
                 <RowActions
                   items={[
                     { label: "View Raw Record", icon: Eye, onClick: () => setModal({ type: "detail", row: r }) },
-                    { label: "Approve Day", icon: CheckCircle2, tone: "green", divider: true, hidden: !canApprove || r.approvalStatus !== "PENDING_APPROVAL", onClick: () => setModal({ type: "approve", row: r }) },
+                    { label: "Correct this day", icon: RotateCcw, tone: "orange", divider: true, hidden: !canManual || !r.credited, onClick: () => setModal({ type: "correct", row: r }) },
+                    { label: "Open Approvals", icon: ListChecks, divider: true, hidden: !r.approvals?.some((a) => a.status === "PENDING"), onClick: () => navigate(queueLink) },
                     { label: "Flag Forgotten Check-out", icon: Clock3, hidden: !open || !hasPermission("attendance", "mark_forgotten_checkout"), onClick: () => flagForgotten(r) },
-                    { label: r.unitsCompleted != null ? "Correct Units" : "Record Units", icon: Package, divider: true, hidden: !canManual || !showUnits, onClick: () => setModal({ type: "units", row: r }) },
-                    { label: "Approve Units", icon: CheckCircle2, tone: "green", hidden: !canApprove || r.unitsApprovalStatus !== "PENDING_APPROVAL", onClick: () => approveUnits(r, list.refresh) },
+                    { label: r.unitsCompleted != null ? "Correct Units" : "Record Units", icon: Package, divider: true, hidden: !canManual || !showUnits || r.credited, onClick: () => setModal({ type: "units", row: r }) },
                   ]}
                 />
               </Td>
@@ -261,9 +273,9 @@ const DailyAttendance = () => {
 
       <ManualEntryModal open={modal?.type === "manual"} onClose={() => setModal(null)} onSaved={list.refresh} />
       <ManualEntryModal open={modal?.type === "bulk"} bulk onClose={() => setModal(null)} onSaved={list.refresh} />
-      <ApproveAttendanceModal open={modal?.type === "approve"} row={modal?.row} onClose={() => setModal(null)} onSaved={list.refresh} />
       <RecordUnitsModal open={modal?.type === "units"} row={modal?.row} onClose={() => setModal(null)} onSaved={list.refresh} />
-      <AttendanceDetailModal open={modal?.type === "detail"} attendanceId={modal?.row?.id} onClose={() => setModal(null)} />
+      <AttendanceDetailModal open={modal?.type === "detail"} attendanceId={modal?.row?.id} onClose={() => setModal(null)} onCorrect={canManual ? (row) => setModal({ type: "correct", row }) : undefined} companyId={filters.vacancyId ? vacancy?.company?.id : filters.companyId || undefined} />
+      <CorrectDayDialog open={modal?.type === "correct"} row={modal?.row} companyId={filters.vacancyId ? vacancy?.company?.id : filters.companyId || undefined} onClose={() => setModal(null)} onDone={() => setTimeout(list.refresh, 1500)} />
     </PageShell>
   );
 };

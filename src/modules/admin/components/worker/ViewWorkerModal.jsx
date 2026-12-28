@@ -81,7 +81,7 @@ const WorkerViewModal = ({ workerId, isOpen, onClose, onWorkerChanged, industrie
   const navigate = useNavigate();
   const { hasPermission } = useAdminPermissions();
   const canEdit = hasPermission("workers", "edit");
-  const canViewKyc = hasPermission("kyc", "view");
+  const canViewKyc = hasPermission("workers", "kyc.view");
   const canEnrollFace = hasPermission("faceauth", "enroll");
   const canChangeStatus = hasPermission("workers", "toggle_status");
 

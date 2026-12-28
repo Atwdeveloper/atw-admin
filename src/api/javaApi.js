@@ -143,14 +143,23 @@ javaApi.interceptors.response.use(
 );
 
 // ---- Errors --------------------------------------------------------------
-// Turns any failure into { code, message, fieldErrors: { field: message } }.
+// Turns any failure into { code, message, fieldErrors: { field: message },
+// fieldErrorList: [{ field|null, message }], generalErrors: [message] }.
 // Branch on `code`; `message` is safe to show the user.
 export const apiError = (err, fallback = "Something went wrong. Please try again.") => {
   const body = err?.response?.data?.error;
   if (body) {
-    const fieldErrors = Object.fromEntries(
-      (body.fieldErrors || []).map((f) => [f.field, f.message]),
-    );
+    // 422 BUSINESS_RULE_VIOLATION lists one entry per problem, often with no
+    // `field`. Keep the full list and the field-less texts so none is lost.
+    const fieldErrorList = (body.fieldErrors || []).map((f) => ({
+      field: f.field || null,
+      message: f.message,
+    }));
+    const fieldErrors = {};
+    fieldErrorList.forEach(({ field, message }) => {
+      if (field) fieldErrors[field] = fieldErrors[field] ? `${fieldErrors[field]} ${message}` : message;
+    });
+    const generalErrors = fieldErrorList.filter((f) => !f.field).map((f) => f.message);
     let message = body.message || fallback;
     if (body.code === "RATE_LIMITED") {
       message = "Too many attempts. Please wait a moment and try again.";
@@ -159,16 +168,26 @@ export const apiError = (err, fallback = "Something went wrong. Please try again
     } else if (body.code === "INTERNAL_ERROR") {
       message = fallback;
     }
-    return { code: body.code, message, fieldErrors, traceId: body.traceId, status: err.response.status };
+    return {
+      code: body.code,
+      message,
+      fieldErrors,
+      fieldErrorList,
+      generalErrors,
+      traceId: body.traceId,
+      status: err.response.status,
+    };
   }
   if (err?.request && !err?.response) {
     return {
       code: "NETWORK_ERROR",
       message: "Unable to reach the server. Check your connection and try again.",
       fieldErrors: {},
+      fieldErrorList: [],
+      generalErrors: [],
     };
   }
-  return { code: "UNKNOWN", message: fallback, fieldErrors: {} };
+  return { code: "UNKNOWN", message: fallback, fieldErrors: {}, fieldErrorList: [], generalErrors: [] };
 };
 
 export default javaApi;

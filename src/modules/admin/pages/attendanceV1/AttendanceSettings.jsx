@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Crown, Hourglass, Loader2, Settings2, Timer, CalendarDays, Clock } from "lucide-react";
+import { Crown, Hourglass, Loader2, Settings2, Timer, CalendarDays, CalendarCheck, Clock } from "lucide-react";
 import { itemVariants } from "../../../../common/utils/motionVariants";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
 import { getAttendanceSettingAPI, updateAttendanceSettingAPI } from "../../../../api/adminV1/attendanceAPI";
-import { payrollRatesAPI } from "../../../../api/adminV1/payrollAPI";
+import { getPayrollSettingsAPI } from "../../../../api/adminV1/payrollSetupAPI";
 import { apiError } from "../../../../api/javaApi";
 import { useEntityNames } from "../../adminhooks/useEngineData";
 import { CompanySelect } from "../../components/engine/pickers";
@@ -15,8 +15,9 @@ import { fmtDate } from "../../utils/engineMeta";
 
 const MODES = [
   { key: "lateArrivalApprovalMode", label: "Late arrival", icon: Clock, hint: "A check-in past the grace window" },
-  { key: "overtimeApprovalMode", label: "Overtime", icon: Timer, hint: "A check-out that earns overtime" },
+  { key: "overtimeApprovalMode", label: "Overtime", icon: Timer, hint: "A check-out that earns overtime. Platform default: Manual" },
   { key: "weekOffWorkApprovalMode", label: "Week-off work", icon: CalendarDays, hint: "Working on a vacancy's week-off day" },
+  { key: "normalDayApprovalMode", label: "Normal day", icon: CalendarCheck, hint: "An ordinary on-time day, before it is paid" },
 ];
 const MODE_OPTIONS = [
   { value: "AUTO", label: "Auto" },
@@ -34,17 +35,19 @@ const AttendanceSettings = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // The grace range is a Payroll Setting. Only a holder of payroll.setup_view can read it;
+  // everyone else sees no hint (the server still validates).
+  const canReadRange = !permLoading && hasPermission("payroll", "setup_view");
   useEffect(() => {
-    if (!hasPermission("payroll_rate", "view")) return;
-    payrollRatesAPI
-      .current({ rateTypes: ["GRACE_PERIOD_MIN_MINUTES", "GRACE_PERIOD_MAX_MINUTES"], size: 10 })
-      .then((p) => {
-        const v = (t) => p?.content?.find((r) => r.rateType === t)?.rateValue;
+    if (!canReadRange) return;
+    getPayrollSettingsAPI()
+      .then((list) => {
+        // `current` is missing when the setting has no value.
+        const v = (k) => (list || []).find((x) => x.key === k)?.current?.value;
         setRange({ min: v("GRACE_PERIOD_MIN_MINUTES"), max: v("GRACE_PERIOD_MAX_MINUTES") });
       })
       .catch(() => setRange(null));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canReadRange]);
 
   useEffect(() => {
     setSetting(null);
@@ -55,7 +58,7 @@ const AttendanceSettings = () => {
       .then((s) => {
         if (!alive) return;
         setSetting(s);
-        setForm({ graceMinutes: String(s.graceMinutes), lateArrivalApprovalMode: s.lateArrivalApprovalMode, overtimeApprovalMode: s.overtimeApprovalMode, weekOffWorkApprovalMode: s.weekOffWorkApprovalMode });
+        setForm({ graceMinutes: String(s.graceMinutes), lateArrivalApprovalMode: s.lateArrivalApprovalMode, overtimeApprovalMode: s.overtimeApprovalMode, weekOffWorkApprovalMode: s.weekOffWorkApprovalMode, normalDayApprovalMode: s.normalDayApprovalMode || "AUTO" });
       })
       .catch((e) => alive && showApiError(e, "Failed to load setting"))
       .finally(() => alive && setLoading(false));
@@ -86,7 +89,7 @@ const AttendanceSettings = () => {
 
   return (
     <PageShell>
-      <ListHeader title="Company Attendance Settings" subtitle="Grace window and whether late arrival, overtime and week-off work need manual approval." />
+      <ListHeader title="Company Attendance Settings" subtitle="Grace window and whether late arrival, normal days, overtime and week-off work need manual approval." />
       <motion.div variants={itemVariants} className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm mb-4 max-w-xl">
         <Field label="Company" required>
           <CompanySelect value={company?.id} onChange={setCompany} />
@@ -101,14 +104,14 @@ const AttendanceSettings = () => {
         </div>
       ) : (
         <motion.div variants={itemVariants} initial="hidden" animate="visible" className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
             <StatCard icon={<Hourglass className="text-blue-500" />} label="Grace Window" value={`${setting.graceMinutes} min`} />
             {MODES.map((m) => (
               <StatCard key={m.key} icon={<m.icon className="text-purple-500" />} label={m.label} value={setting[m.key] === "MANUAL" ? "Manual" : "Auto"} />
             ))}
           </div>
           <Notice tone={setting.companyOverride ? "info" : "neutral"}>
-            {setting.companyOverride ? `This company's own setting, effective from ${fmtDate(setting.effectiveFrom)}.` : "No company override — these are the platform defaults."}
+            {setting.companyOverride ? `This company's own setting, effective from ${fmtDate(setting.effectiveFrom)}.` : "No company override — these are the platform defaults (overtime needs manual approval unless the company sets otherwise)."}
           </Notice>
 
           <Card
@@ -128,7 +131,7 @@ const AttendanceSettings = () => {
                   label="Grace window (minutes)"
                   required
                   error={error}
-                  hint={range?.min != null || range?.max != null ? `Allowed: ${range.min ?? 0}–${range.max ?? "∞"} minutes.` : "Must be within the platform's configured range."}
+                  hint={range?.min != null || range?.max != null ? `Allowed: ${range.min ?? 0}–${range.max ?? "∞"} minutes.` : "Must be within the range set in Payroll Setup → Payroll Settings."}
                   className="max-w-xs"
                 >
                   <TextInput inputMode="numeric" value={form.graceMinutes} onChange={(e) => /^\d*$/.test(e.target.value) && (setForm((p) => ({ ...p, graceMinutes: e.target.value })), setError(null))} error={error} />

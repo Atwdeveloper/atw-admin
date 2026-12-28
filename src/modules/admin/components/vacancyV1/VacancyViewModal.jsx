@@ -19,7 +19,7 @@ import {
   Moon,
   Rocket,
   ShieldCheck,
-  Snowflake,
+  Lock,
   Trash2,
   Users,
   Utensils,
@@ -28,11 +28,14 @@ import { useNavigate } from "@/lib/navigation";
 import {
   deleteVacancyAPI,
   getVacancyAPI,
+  getPayOptionsAPI,
   getVacancyCostPreviewAPI,
+  getVacancyPayTermsAPI,
   getVacancyStatusHistoryAPI,
   publishVacancyAPI,
 } from "../../../../api/adminV1/vacancyAPI";
 import { getCompanyAddressesAPI } from "../../../../api/adminV1/companyAPI";
+import { apiError } from "../../../../api/javaApi";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
 import { useGeoNames } from "../../adminhooks/useGeoNames";
 import { describeCompanyAddress } from "../../utils/companyUtils";
@@ -45,9 +48,9 @@ import {
   fmtDateTime,
   humanizeEnum,
   money,
-  percent,
 } from "../../utils/engineMeta";
-import { overlapsNightWindow } from "../../utils/vacancyUtils";
+import QuotePanel from "./QuotePanel";
+import PayTermsCard from "./PayTermsCard";
 import ActorName from "../ActorName";
 import { Card, DetailItem, EmptyState, Modal, ModalFooter, Notice, PrimaryButton, StatCard, StatusBadge, confirmAction, showApiError, toast } from "../engine/ui";
 
@@ -59,6 +62,8 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
   const [vacancy, setVacancy] = useState(null);
   const [cost, setCost] = useState(null);
   const [costError, setCostError] = useState(null);
+  const [payTerms, setPayTerms] = useState(undefined); // undefined = loading, null = none yet (a draft)
+  const [payNames, setPayNames] = useState({}); // componentId -> name, for the vacancy's own picks
   const [history, setHistory] = useState([]);
   const [addresses, setAddresses] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -71,8 +76,30 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
       setCost(await getVacancyCostPreviewAPI(id));
     } catch (error) {
       setCost(null);
-      const body = error?.response?.data?.error;
-      setCostError(body?.code === "PAYROLL_RATE_NOT_CONFIGURED" ? body.message : "Cost preview is unavailable right now.");
+      // Show the server's own text for every error.
+      setCostError(apiError(error, "Cost preview is unavailable right now.").message);
+    }
+  }, []);
+
+  // A published vacancy has locked pay terms; a draft has none (404): show that as a state.
+  // Names for the vacancy's own picks come from the latest period, or the pay options for a draft.
+  const loadPayTerms = useCallback(async (v) => {
+    setPayTerms(undefined);
+    setPayNames({});
+    if (v.status === "DRAFT") {
+      setPayTerms(null);
+      getPayOptionsAPI(v.vacancyType)
+        .then((o) => setPayNames(Object.fromEntries((o?.options || []).map((x) => [x.componentId, x.name]))))
+        .catch(() => {});
+      return;
+    }
+    try {
+      const t = await getVacancyPayTermsAPI(v.id);
+      setPayTerms(t);
+      const last = t?.periods?.[t.periods.length - 1];
+      setPayNames(Object.fromEntries((last?.values || []).map((x) => [x.componentId, x.name])));
+    } catch {
+      setPayTerms(null);
     }
   }, []);
 
@@ -83,6 +110,7 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
       const v = await getVacancyAPI(vacancyId);
       setVacancy(v);
       loadCost(v.id);
+      loadPayTerms(v);
       getVacancyStatusHistoryAPI(v.id, { size: 20 })
         .then((h) => setHistory(h?.content || []))
         .catch(() => setHistory([]));
@@ -102,18 +130,20 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
     if (isOpen && vacancyId) {
       setVacancy(null);
       setCost(null);
+      setPayTerms(undefined);
       setHistory([]);
       load();
     }
   }, [isOpen, vacancyId, load]);
 
   const handlePublish = async () => {
-    const nightShift = overlapsNightWindow(vacancy.shiftStartTime?.slice(0, 5), vacancy.shiftEndTime?.slice(0, 5));
+    const blocked = cost?.quote?.blocks || [];
     const ok = await confirmAction({
       title: `Publish ${vacancy.vacancyCode}?`,
       html: `<div class="text-sm text-gray-700 text-left space-y-2">
-        <p>Publishing runs the compliance gate: minimum wage, statutory bonus floor${nightShift ? ", night-shift transport safety" : ""} and the designation's gross-pay cap.</p>
-        <p>Once published, structural terms are <b>locked forever</b>, pay rate and headcount can only increase, and the vacancy can no longer be deleted.</p></div>`,
+        <p>Publishing checks the pay against the minimum wage, the legal limits, the trial and the designation's gross-pay cap, and <b>locks the vacancy's pay terms</b>.</p>
+        ${blocked.length ? `<p class="text-red-700">The cost preview already shows ${blocked.length} problem(s) that would refuse it.</p>` : ""}
+        <p>Once published, structural terms and pay options are <b>locked forever</b>, pay rate and headcount can only increase, and the vacancy can no longer be deleted.</p></div>`,
       confirmText: "Yes, publish",
       icon: "question",
     });
@@ -124,16 +154,16 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
       setVacancy(published);
       onChanged?.(published);
       loadCost(published.id);
+      loadPayTerms(published);
       getVacancyStatusHistoryAPI(published.id, { size: 20 }).then((h) => setHistory(h?.content || []));
-      // hourlyEquivalentWageBase / warnings exist ONLY on this response — show them now.
+      // warnings exist ONLY on this response — show them now.
       const warnings = published.warnings || [];
       await Swal.fire({
         icon: warnings.length ? "warning" : "success",
         title: "Vacancy published",
         html: `<div class="text-left text-sm text-gray-700 space-y-3">
-          ${published.hourlyEquivalentWageBase != null ? `<p>Hourly-equivalent wage base: <b>₹${published.hourlyEquivalentWageBase}</b>${published.vacancyType === "PIECE_RATE" ? " <span class='text-gray-500'>(informational for piece-rate)</span>" : ""}</p>` : ""}
           ${warnings.length ? `<div class="rounded-lg border border-amber-300 bg-amber-50 p-3"><p class="font-semibold text-amber-800 mb-1">Warnings</p><ul class="list-disc pl-5 text-amber-800">${warnings.map((w) => `<li>${String(w).replace(/</g, "&lt;")}</li>`).join("")}</ul></div>` : ""}
-          <p class="text-xs text-gray-500">This figure is shown only once, at publish time.</p></div>`,
+          ${warnings.length ? '<p class="text-xs text-gray-500">These warnings are shown only once, at publish time.</p>' : ""}</div>`,
       });
     } catch (error) {
       showApiError(error, "Publish blocked");
@@ -163,7 +193,7 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
   const v = vacancy;
   const isDraft = v?.status === "DRAFT";
   const address = addresses.find((a) => a.id === v?.companyAddressId);
-  const nightShift = v && overlapsNightWindow(v.shiftStartTime?.slice(0, 5), v.shiftEndTime?.slice(0, 5));
+  const nightShift = !!cost?.quote?.nightShift;
 
   return (
     <Modal
@@ -234,10 +264,7 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
               <Card title="Pay & Trial Terms" icon={<Banknote className="text-emerald-500" />}>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <DetailItem label="Payout Frequency" value={v.payoutFrequency ? humanizeEnum(v.payoutFrequency) : null} />
-                  <DetailItem label="Bonus" value={percent(v.bonusPercent, null)} />
-                  <DetailItem label="EL Amount" value={v.elAmount != null ? money(v.elAmount) : null} />
-                  <DetailItem label="Overtime" value={v.overtimeAllowed ? `×${v.overtimeRateMultiplier ?? "—"} after ${v.overtimeMinimumHours ?? "—"}h (${humanizeEnum(v.overtimeBase)})` : "Not allowed"} />
-                  <DetailItem label="Night Allowance" value={v.nightAllowanceAmount != null ? money(v.nightAllowanceAmount) : null} />
+                  <DetailItem label="Overtime" value={yesNo(v.overtimeAllowed)} />
                   <DetailItem
                     icon={<FlaskConical size={16} />}
                     label="Trial"
@@ -251,9 +278,24 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
                   <DetailItem label="Auto-refill" value={yesNo(v.autoRefillEnabled)} />
                   <DetailItem label="First Worker Joined" value={v.firstApplicantAt ? fmtDateTime(v.firstApplicantAt) : "Not yet"} />
                 </div>
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <p className="text-xs uppercase font-semibold text-slate-500 mb-1">The company's pay picks</p>
+                  {(v.payValues || []).length === 0 ? (
+                    <p className="text-sm text-slate-500">None: every Pay Structure default applies.</p>
+                  ) : (
+                    <ul className="text-sm text-slate-700 space-y-0.5">
+                      {v.payValues.map((p) => (
+                        <li key={p.componentId}>
+                          {payNames[p.componentId] || "Pay value"}: <b>{p.value}</b>
+                          {p.startsAfterHours != null ? ` · starts after ${p.startsAfterHours} h` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </Card>
 
-              <Card title="Live Cost Preview (per worker)" icon={<Calculator className="text-blue-500" />}>
+              <Card title={v.status === "DRAFT" ? "Cost (per worker)" : "Cost (per worker, locked pay terms)"} icon={<Calculator className="text-blue-500" />}>
                 {costError ? (
                   <Notice tone="warning">{costError}</Notice>
                 ) : !cost ? (
@@ -262,49 +304,15 @@ const VacancyViewModal = ({ vacancyId, isOpen, onClose, onChanged }) => {
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                      <DetailItem label="Rate" value={money(cost.rate)} />
-                      <DetailItem label="Bonus" value={money(cost.bonus)} />
-                      <DetailItem label="EL" value={money(cost.el)} />
-                      <DetailItem label="Employer PF" value={money(cost.employerPf)} />
-                      <DetailItem label="Employer ESI" value={money(cost.employerEsi)} />
-                      <DetailItem label="Gratuity" value={money(cost.gratuity)} />
-                    </div>
-                    <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div className="rounded-lg bg-white border border-slate-200 p-3">
-                        <p className="text-xs text-slate-500">Per-worker subtotal</p>
-                        <p className="text-lg font-semibold text-slate-900">{money(cost.perWorkerSubtotal)}</p>
-                      </div>
-                      <div className="rounded-lg bg-blue-50 border border-blue-200 p-3">
-                        <p className="text-xs text-blue-700">Grand total · {cost.headcountRequired} worker(s)</p>
-                        <p className="text-lg font-semibold text-blue-900">{money(cost.grandTotal)}</p>
-                      </div>
-                    </div>
+                    <QuotePanel quote={cost.quote} headcount={cost.headcountRequired} totalForHeadcount={cost.totalForHeadcount} />
                     <p className="text-xs text-slate-500 mt-3">
-                      {isDraft ? "Percentages are today's rates." : "PF/ESI/gratuity percentages are frozen from publish; pay rate, bonus and EL are current."} Platform fee and GST are
-                      billed monthly and are not included.
+                      {cost.locked ? "Uses the locked pay terms with today's law, settings and minimum wage, and the current pay rate." : "Uses today's Pay Structure and your picks: what a publish would quote right now."} The service fee and GST are included.
                     </p>
                   </>
                 )}
               </Card>
 
-              <Card title="Publish-time Snapshot" icon={<Snowflake className="text-cyan-500" />}>
-                {isDraft ? (
-                  <EmptyState icon={Snowflake} text="Calculated at publish time — then frozen forever." />
-                ) : (
-                  <>
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                      <DetailItem label="Published On" value={fmtDateTime(v.publishedAt)} />
-                      <DetailItem label="Minimum Wage Used" value={money(v.minimumWageRateSnapshot, { na: "—" })} />
-                      <DetailItem label="Cost Before Fee / Worker" value={money(v.costBeforeFeePerWorkerSnapshot, { na: "—" })} />
-                      <DetailItem label="PF % Used" value={percent(v.costPfPercentUsed)} />
-                      <DetailItem label="ESI % Used" value={percent(v.costEsiPercentUsed)} />
-                      <DetailItem label="Gratuity % Used" value={percent(v.costGratuityPercentUsed)} />
-                    </div>
-                    <p className="text-xs text-slate-500 mt-3">As of publish — these never change, even if statutory rates do later.</p>
-                  </>
-                )}
-              </Card>
+              <PayTermsCard vacancy={v} payTerms={payTerms} onChanged={() => { loadPayTerms(v); loadCost(v.id); }} />
             </div>
 
             <div className="space-y-6">

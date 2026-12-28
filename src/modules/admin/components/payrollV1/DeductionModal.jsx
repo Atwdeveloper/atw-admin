@@ -2,15 +2,15 @@
 
 import { useEffect, useState } from "react";
 import Swal from "sweetalert2";
-import { IndianRupee, MinusCircle, UserCheck } from "lucide-react";
-import { createBulkDeductionAPI, createDeductionAPI, DEDUCTION_TYPES } from "../../../../api/adminV1/payrollAPI";
+import { IndianRupee, Loader2, MinusCircle, Tag, UserCheck } from "lucide-react";
+import { createBulkDeductionAPI, createDeductionAPI } from "../../../../api/adminV1/payrollAPI";
+import { getDeductionTypesAPI } from "../../../../api/adminV1/payrollSetupAPI";
 import { apiError } from "../../../../api/javaApi";
 import { showBulkSummary } from "../../utils/workerUtils";
-import { DEDUCTION_TYPE_META } from "../../utils/engineMeta";
 import { AssignmentPicker, CompanySelect, WorkerSelect } from "../engine/pickers";
 import { Field, Modal, ModalFooter, Notice, SubmitButton, TextArea, TextInput, Toggle, showApiError } from "../engine/ui";
 
-const EMPTY = { company: null, worker: null, deductionType: "FOOD", amount: "", recurring: false, reason: "" };
+const EMPTY = { company: null, worker: null, deductionTypeId: null, amount: "", recurring: false, reason: "" };
 
 // mode "single": one worker (optionally preset from Manage Workers).
 // mode "bulk": the same deduction fanned out to the selected active assignments of one vacancy.
@@ -20,14 +20,29 @@ const DeductionModal = ({ open, onClose, mode = "single", preset, onSaved }) => 
   const [pick, setPick] = useState({});
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
+  const [types, setTypes] = useState(null); // Active deduction types, in screen order
 
   useEffect(() => {
     if (open) {
       setForm(EMPTY);
       setPick({});
       setErrors({});
+      let alive = true;
+      setTypes(null);
+      getDeductionTypesAPI({ status: "ACTIVE" })
+        .then((list) => alive && setTypes(list || []))
+        .catch((e) => {
+          if (!alive) return;
+          setTypes([]);
+          showApiError(e, "Could not load deduction types");
+        });
+      return () => {
+        alive = false;
+      };
     }
   }, [open]);
+
+  const chosen = (types || []).find((t) => t.id === form.deductionTypeId);
 
   const set = (patch) => {
     setForm((p) => ({ ...p, ...patch }));
@@ -50,7 +65,7 @@ const DeductionModal = ({ open, onClose, mode = "single", preset, onSaved }) => 
         if (!form.worker) e.workerId = "Worker is required";
       }
     }
-    if (!form.deductionType) e.deductionType = "Type is required";
+    if (!form.deductionTypeId) e.deductionTypeId = "Choose a deduction type";
     if (form.amount === "") e.amount = "Amount is required";
     else if (!/^\d{1,8}(\.\d{1,2})?$/.test(form.amount) || Number(form.amount) < 0.01) e.amount = "Enter an amount ≥ 0.01 with up to 2 decimals";
     if (form.reason.length > 500) e.reason = "At most 500 characters";
@@ -61,7 +76,7 @@ const DeductionModal = ({ open, onClose, mode = "single", preset, onSaved }) => 
   const submit = async () => {
     if (!validate()) return;
     setBusy(true);
-    const common = { deductionType: form.deductionType, amount: Number(form.amount), recurring: !!form.recurring, reason: form.reason.trim() || undefined };
+    const common = { deductionTypeId: form.deductionTypeId, amount: Number(form.amount), recurring: !!form.recurring, reason: form.reason.trim() || undefined };
     try {
       if (bulk) {
         const src = preset || pick; // preset: { company, assignments, assignmentIds }
@@ -83,7 +98,7 @@ const DeductionModal = ({ open, onClose, mode = "single", preset, onSaved }) => 
           title: "Deduction created",
           html:
             res.approvalStatus === "PENDING_APPROVAL"
-              ? "Custom deductions need a <b>different admin</b> to approve them before they count."
+              ? "This type needs approval: a <b>different admin</b> must approve it before it counts."
               : "It applies from the next payroll credit computed for this worker.",
         });
       }
@@ -134,22 +149,27 @@ const DeductionModal = ({ open, onClose, mode = "single", preset, onSaved }) => 
           </div>
         )}
 
-        <Field label="Deduction Type" required error={errors.deductionType}>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {DEDUCTION_TYPES.map((t) => {
-              const Icon = DEDUCTION_TYPE_META[t].icon;
-              return (
+        <Field label="Deduction Type" required error={errors.deductionTypeId}>
+          {types === null ? (
+            <div className="flex items-center gap-2 text-sm text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading types…
+            </div>
+          ) : types.length === 0 ? (
+            <p className="text-sm text-slate-500">No active deduction type. A Super Admin can add one in Payroll Setup → Deduction Types.</p>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {types.map((t) => (
                 <button
                   type="button"
-                  key={t}
-                  onClick={() => set({ deductionType: t })}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm transition ${form.deductionType === t ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600 text-blue-800" : "border-gray-200 bg-white hover:bg-gray-50 text-gray-700"}`}
+                  key={t.id}
+                  onClick={() => set({ deductionTypeId: t.id })}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm text-left transition ${form.deductionTypeId === t.id ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600 text-blue-800" : "border-gray-200 bg-white hover:bg-gray-50 text-gray-700"}`}
                 >
-                  <Icon size={16} /> {DEDUCTION_TYPE_META[t].label}
+                  <Tag size={16} className="shrink-0" /> {t.name}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </Field>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Amount (₹)" required error={errors.amount} hint="Per credited day the deduction applies to.">
@@ -170,11 +190,13 @@ const DeductionModal = ({ open, onClose, mode = "single", preset, onSaved }) => 
         <Field label="Reason" error={errors.reason} hint={`${form.reason.length}/500`}>
           <TextArea value={form.reason} maxLength={500} onChange={(e) => set({ reason: e.target.value })} placeholder="e.g. Daily canteen charge" error={errors.reason} />
         </Field>
-        <Notice tone={form.deductionType === "CUSTOM" ? "warning" : "info"}>
-          {form.deductionType === "CUSTOM"
-            ? "Custom deductions need a different admin to approve them; until then they never reduce pay."
-            : "Food, accommodation and travel apply immediately — no approval step."}{" "}
-          A day's total deduction is capped so pay never drops below minimum wage or loses more than half its gross.
+        <Notice tone={chosen?.needsApproval ? "warning" : "info"}>
+          {!chosen
+            ? "Pick a type to see whether it needs approval."
+            : chosen.needsApproval
+              ? `${chosen.name} needs a different admin to approve it; until then it never reduces pay.`
+              : `${chosen.name} applies immediately — no approval step.`}{" "}
+          What one day's credit can lose is capped by the payroll settings (maximum total deductions, and the minimum-wage wall).
         </Notice>
       </div>
     </Modal>

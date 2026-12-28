@@ -2,6 +2,8 @@
 // enforces all of these — the UI applies them up front so a locked field reads
 // as locked instead of failing with a 422.
 
+// Tier 1 locks the instant the vacancy is published; Tier 2 once a worker has joined.
+// Backend source: docs/vacancy-api.md §3.2 (the trial moved to Tier 1 in step 1g).
 export const TIER1_FIELDS = [
   "designationId",
   "companyAddressId",
@@ -13,45 +15,17 @@ export const TIER1_FIELDS = [
   "foodProvided",
   "weekOffDays",
   "overtimeAllowed",
-  "overtimeRateMultiplier",
-  "overtimeMinimumHours",
-  "overtimeBase",
-  "payoutFrequency",
-  "bonusPercent",
-  "elAmount",
+  "payValues",
   "transportSafetyConfirmed",
-];
-export const TIER2_FIELDS = [
-  "startDate",
   "trialPeriodDays",
   "trialPeriodHours",
   "trialPeriodPaid",
-  "autoRefillEnabled",
-  "minimumRating",
-  "nightAllowanceAmount",
 ];
+export const TIER2_FIELDS = ["startDate", "autoRefillEnabled", "minimumRating"];
 
-// Which form fields each vacancy-type field-config key controls.
-export const FIELD_KEY_FIELDS = {
-  OVERTIME_TERMS: ["overtimeAllowed", "overtimeRateMultiplier", "overtimeMinimumHours", "overtimeBase"],
-  BONUS_PERCENT: ["bonusPercent"],
-  EL_AMOUNT: ["elAmount"],
-  PAYOUT_FREQUENCY: ["payoutFrequency"],
-  NIGHT_ALLOWANCE: ["nightAllowanceAmount"],
-  TRIAL_PERIOD: ["trialPeriodDays", "trialPeriodHours", "trialPeriodPaid"],
-  WEEK_OFF_DAYS: ["weekOffDays"],
-  LUNCH_TERMS: ["lunchDurationMinutes", "lunchPaid"],
-};
-export const FIELD_KEY_LABELS = {
-  OVERTIME_TERMS: "Overtime terms",
-  BONUS_PERCENT: "Bonus %",
-  EL_AMOUNT: "EL amount",
-  PAYOUT_FREQUENCY: "Payout frequency",
-  NIGHT_ALLOWANCE: "Night allowance",
-  TRIAL_PERIOD: "Trial period",
-  WEEK_OFF_DAYS: "Week-off days",
-  LUNCH_TERMS: "Lunch terms",
-};
+// Festival Pay is hidden on the vacancy form (decided 23 Dec): its multiplier belongs to the
+// company's festival calendar (Phase 2). It is left out of payValues, so the default applies.
+export const HIDDEN_PAY_KINDS = ["FESTIVAL_PAY"];
 
 // Lock state for the edit screen.
 export const lockState = (vacancy) => {
@@ -81,19 +55,14 @@ export const EMPTY_VACANCY_FORM = {
   foodProvided: false,
   weekOffDays: [],
   overtimeAllowed: false,
-  overtimeRateMultiplier: "",
-  overtimeMinimumHours: "",
-  overtimeBase: "",
-  payoutFrequency: "",
-  bonusPercent: "",
-  elAmount: "",
+  // The company's picks: [{ componentId, value, startsAfterHours }] — strings while editing.
+  payValues: [],
   transportSafetyConfirmed: false,
   trialPeriodDays: "",
   trialPeriodHours: "",
   trialPeriodPaid: false,
   autoRefillEnabled: true,
   minimumRating: "",
-  nightAllowanceAmount: "",
 };
 
 const str = (v) => (v === null || v === undefined ? "" : String(v));
@@ -115,65 +84,15 @@ export const vacancyToForm = (v) => ({
   foodProvided: !!v.foodProvided,
   weekOffDays: v.weekOffDays || [],
   overtimeAllowed: !!v.overtimeAllowed,
-  overtimeRateMultiplier: str(v.overtimeRateMultiplier),
-  overtimeMinimumHours: str(v.overtimeMinimumHours),
-  overtimeBase: v.overtimeBase || "",
-  payoutFrequency: v.payoutFrequency || "",
-  bonusPercent: str(v.bonusPercent),
-  elAmount: str(v.elAmount),
+  // An edit replaces the whole set: keep the vacancy's current picks.
+  payValues: (v.payValues || []).map((p) => ({ componentId: p.componentId, value: str(p.value), startsAfterHours: str(p.startsAfterHours) })),
   transportSafetyConfirmed: !!v.transportSafetyConfirmed,
   trialPeriodDays: str(v.trialPeriodDays),
   trialPeriodHours: str(v.trialPeriodHours),
   trialPeriodPaid: !!v.trialPeriodPaid,
   autoRefillEnabled: !!v.autoRefillEnabled,
   minimumRating: str(v.minimumRating),
-  nightAllowanceAmount: str(v.nightAllowanceAmount),
 });
-
-// A hidden field's defaultValue (a string) pre-filled into the form fields it controls.
-export const applyFieldDefault = (form, fieldKey, defaultValue) => {
-  if (defaultValue === null || defaultValue === undefined || defaultValue === "") return form;
-  const d = String(defaultValue).trim();
-  const bool = /^(true|yes|1)$/i.test(d);
-  switch (fieldKey) {
-    case "OVERTIME_TERMS":
-      return { ...form, overtimeAllowed: bool };
-    case "BONUS_PERCENT":
-      return { ...form, bonusPercent: d };
-    case "EL_AMOUNT":
-      return { ...form, elAmount: d };
-    case "PAYOUT_FREQUENCY":
-      return { ...form, payoutFrequency: d.toUpperCase() };
-    case "NIGHT_ALLOWANCE":
-      return { ...form, nightAllowanceAmount: d };
-    case "TRIAL_PERIOD":
-      return form.vacancyType === "SALARY" ? { ...form, trialPeriodDays: d } : { ...form, trialPeriodHours: d };
-    case "WEEK_OFF_DAYS":
-      return { ...form, weekOffDays: d.split(/[,\s]+/).map((x) => x.toUpperCase()).filter(Boolean) };
-    case "LUNCH_TERMS":
-      return { ...form, lunchDurationMinutes: d.match(/\d+/)?.[0] || form.lunchDurationMinutes };
-    default:
-      return form;
-  }
-};
-
-const toMin = (t) => {
-  const [h, m] = (t || "0:0").split(":").map(Number);
-  return h * 60 + m;
-};
-// Any overlap with the hardcoded 22:00–06:00 night window requires
-// transportSafetyConfirmed before publish.
-export const overlapsNightWindow = (start, end) => {
-  if (!start || !end) return false;
-  let s = toMin(start);
-  let e = toMin(end);
-  if (e <= s) e += 1440;
-  for (let m = s; m < e; m += 1) {
-    const t = m % 1440;
-    if (t >= 1320 || t < 360) return true;
-  }
-  return false;
-};
 
 // Digit-shape checks matching the backend's @Digits constraints.
 const decimalShape = (v, intDigits, fracDigits) => new RegExp(`^\\d{1,${intDigits}}(\\.\\d{1,${fracDigits}})?$`).test(String(v));
@@ -205,18 +124,13 @@ export const validateVacancy = (form, { isEdit, original }) => {
 
   if (form.lunchDurationMinutes === "" || !isInt(form.lunchDurationMinutes)) e.lunchDurationMinutes = "Enter lunch minutes (0 or more)";
 
-  if (form.overtimeAllowed) {
-    if (form.overtimeRateMultiplier === "") e.overtimeRateMultiplier = "Required when overtime is allowed";
-    else if (!decimalShape(form.overtimeRateMultiplier, 3, 2)) e.overtimeRateMultiplier = "Up to 3 digits and 2 decimals (e.g. 1.50)";
-    if (form.overtimeMinimumHours === "") e.overtimeMinimumHours = "Required when overtime is allowed";
-    else if (!isInt(form.overtimeMinimumHours)) e.overtimeMinimumHours = "Enter whole hours (0 or more)";
-    if (!form.overtimeBase) e.overtimeBase = "Required when overtime is allowed";
-  }
-  if (form.bonusPercent !== "" && !decimalShape(form.bonusPercent, 3, 2)) e.bonusPercent = "Up to 3 digits and 2 decimals";
-  if (form.elAmount !== "" && !decimalShape(form.elAmount, 8, 2)) e.elAmount = "Enter an amount with up to 2 decimals";
-  if (form.nightAllowanceAmount !== "" && !decimalShape(form.nightAllowanceAmount, 8, 2)) e.nightAllowanceAmount = "Enter an amount with up to 2 decimals";
   if (form.minimumRating !== "" && (!/^\d(\.\d)?$/.test(form.minimumRating) || Number(form.minimumRating) > 9.9))
     e.minimumRating = "Between 0.0 and 9.9, one decimal";
+  // Pay picks: the server checks them against the Pay Structure; this is only the digit shape.
+  (form.payValues || []).forEach((p, i) => {
+    if (p.value === "" || !decimalShape(p.value, 10, 4)) e[`payValues[${i}].value`] = "Enter a number with up to 4 decimals";
+    if (p.startsAfterHours !== "" && !isInt(p.startsAfterHours)) e[`payValues[${i}].startsAfterHours`] = "Whole hours";
+  });
   if (form.vacancyType === "SALARY" && form.trialPeriodDays !== "" && !isInt(form.trialPeriodDays)) e.trialPeriodDays = "Enter whole days";
   if (form.vacancyType !== "SALARY" && form.trialPeriodHours !== "" && !isInt(form.trialPeriodHours)) e.trialPeriodHours = "Enter whole hours";
 
@@ -239,7 +153,10 @@ const numOrNull = (v) => (v === "" || v === null || v === undefined ? null : Num
 const time = (t) => (t && t.length === 5 ? `${t}:00` : t);
 
 // The full request body (create and update share it; update drops companyId).
-export const buildVacancyPayload = (form, { isEdit }) => {
+// opts.overtimeOffered === false (the type has no Overtime Pay) forces overtimeAllowed: false —
+// true would get a 422. Never send the removed pay fields or payoutFrequency: the server drops
+// them silently and sets payout from the type.
+export const buildVacancyPayload = (form, { isEdit, overtimeOffered } = {}) => {
   const salary = form.vacancyType === "SALARY";
   const body = {
     companyAddressId: form.companyAddressId,
@@ -255,22 +172,50 @@ export const buildVacancyPayload = (form, { isEdit }) => {
     lunchPaid: !!form.lunchPaid,
     foodProvided: !!form.foodProvided,
     weekOffDays: form.weekOffDays || [],
-    overtimeAllowed: !!form.overtimeAllowed,
-    overtimeRateMultiplier: form.overtimeAllowed ? numOrNull(form.overtimeRateMultiplier) : null,
-    overtimeMinimumHours: form.overtimeAllowed ? numOrNull(form.overtimeMinimumHours) : null,
-    overtimeBase: form.overtimeAllowed ? form.overtimeBase || null : null,
-    payoutFrequency: form.payoutFrequency || null,
-    bonusPercent: numOrNull(form.bonusPercent),
-    elAmount: numOrNull(form.elAmount),
+    overtimeAllowed: overtimeOffered === false ? false : !!form.overtimeAllowed,
+    payValues: payValuesBody(form.payValues),
     transportSafetyConfirmed: !!form.transportSafetyConfirmed,
     trialPeriodDays: salary ? numOrNull(form.trialPeriodDays) : null,
     trialPeriodHours: salary ? null : numOrNull(form.trialPeriodHours),
     trialPeriodPaid: !!form.trialPeriodPaid,
     autoRefillEnabled: !!form.autoRefillEnabled,
     minimumRating: numOrNull(form.minimumRating),
-    nightAllowanceAmount: numOrNull(form.nightAllowanceAmount),
   };
   if (!isEdit) body.companyId = form.companyId;
+  return body;
+};
+
+// payValues as the API wants them (at most 50): numbers, startsAfterHours only when set.
+export const payValuesBody = (picks) =>
+  (picks || []).map((p) => ({
+    componentId: p.componentId,
+    value: Number(p.value),
+    ...(p.startsAfterHours !== "" && p.startsAfterHours != null ? { startsAfterHours: Number(p.startsAfterHours) } : {}),
+  }));
+
+// The body of POST /admin/payroll/cost-preview, or null while a required input is missing
+// (the endpoint needs company, address, designation, pay rate and shift).
+export const buildCostPreviewBody = (form, { overtimeOffered, expectedWorkedShifts, expectedUnits } = {}) => {
+  if (!form.companyId || !form.companyAddressId || !form.designationId || !form.shiftStartTime || !form.shiftEndTime) return null;
+  if (form.payRate === "" || !/^\d{1,8}(\.\d{1,2})?$/.test(String(form.payRate)) || Number(form.payRate) < 0.01) return null;
+  if ((form.payValues || []).some((p) => p.value === "" || !/^\d{1,10}(\.\d{1,4})?$/.test(String(p.value)))) return null;
+  const body = {
+    vacancyType: form.vacancyType,
+    companyId: form.companyId,
+    companyAddressId: form.companyAddressId,
+    designationId: form.designationId,
+    payRate: Number(form.payRate),
+    shiftStartTime: time(form.shiftStartTime),
+    shiftEndTime: time(form.shiftEndTime),
+    // Always send these three, 0 and false included: a missing one is a 400 with no field named.
+    lunchDurationMinutes: Number(form.lunchDurationMinutes || 0),
+    lunchPaid: !!form.lunchPaid,
+    weekOffDays: form.weekOffDays || [],
+    overtimeAllowed: overtimeOffered === false ? false : !!form.overtimeAllowed,
+    payValues: payValuesBody(form.payValues),
+  };
+  if (form.vacancyType === "SALARY" && expectedWorkedShifts !== "" && expectedWorkedShifts != null) body.expectedWorkedShifts = Number(expectedWorkedShifts);
+  if (form.vacancyType === "PIECE_RATE" && expectedUnits !== "" && expectedUnits != null) body.expectedUnits = Number(expectedUnits);
   return body;
 };
 

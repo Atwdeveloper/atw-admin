@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { CalendarRange, ClipboardList, Eye } from "lucide-react";
+import { CalendarRange, ClipboardList, Eye, RotateCcw } from "lucide-react";
 import { useSearchParams } from "@/lib/navigation";
 import { itemVariants, tableRowVariants } from "../../../../common/utils/motionVariants";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
@@ -10,9 +10,9 @@ import { getMonthlyAttendanceAPI } from "../../../../api/adminV1/attendanceAPI";
 import { AssignmentPicker, WorkerSelect } from "../../components/engine/pickers";
 import { AccessDenied, Field, ListHeader, MetaTag, PageShell, Segmented, StatusBadge, TableCard, Td, Th, TextInput, showApiError } from "../../components/engine/ui";
 import { AttendanceDetailModal } from "../../components/attendanceV1/AttendanceModals";
+import { ApprovalChips, CreditedBadge, approvalOf } from "../../components/attendanceV1/ApprovalParts";
+import { CorrectDayDialog } from "../../components/attendanceV1/CorrectionParts";
 import {
-  APPROVAL_REASON_META,
-  APPROVAL_STATUS_META,
   ATTENDANCE_STATUS_META,
   ENTRY_METHOD_META,
   TOKENS,
@@ -33,6 +33,8 @@ const MonthlyRegister = () => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [detailId, setDetailId] = useState(null);
+  const [correctRow, setCorrectRow] = useState(null);
+  const [monthKey, setMonthKey] = useState(0); // bumped to re-read the register after a correction
 
   const assignmentId = mode === "linked" ? linkedAssignment : mode === "assignment" ? pick.assignmentIds?.[0] : null;
   const workerId = mode === "worker" ? worker?.id : null;
@@ -53,11 +55,12 @@ const MonthlyRegister = () => {
     return () => {
       alive = false;
     };
-  }, [month, assignmentId, workerId]);
+  }, [month, assignmentId, workerId, monthKey]);
 
   if (!permLoading && !hasPermission("attendance", "view")) return <AccessDenied icon={ClipboardList} message="You don't have permission to view attendance." />;
 
   // Display-only tally of the rows' own status values (no money involved).
+  const canManual = hasPermission("attendance", "manual_entry");
   const tally = Object.keys(ATTENDANCE_STATUS_META).map((s) => ({ s, n: rows.filter((r) => r.status === s).length }));
   const subject = rows[0] ? `${rows[0].workerName} (${rows[0].workerCode})` : null;
 
@@ -118,7 +121,7 @@ const MonthlyRegister = () => {
           <>
             <Th>Date</Th>
             <Th>Attendance</Th>
-            <Th>Approval</Th>
+            <Th>Approvals</Th>
             <Th>Check-in</Th>
             <Th>Check-out</Th>
             <Th>Overtime</Th>
@@ -136,13 +139,13 @@ const MonthlyRegister = () => {
               </div>
             </Td>
             <Td>
-              <StatusBadge meta={ATTENDANCE_STATUS_META} value={r.status} />
+              <div className="flex flex-col gap-1">
+                <StatusBadge meta={ATTENDANCE_STATUS_META} value={r.status} />
+                <CreditedBadge credited={r.credited} />
+              </div>
             </Td>
             <Td>
-              <div className="flex flex-col gap-1">
-                <StatusBadge meta={APPROVAL_STATUS_META} value={r.approvalStatus} size="sm" />
-                {r.approvalReason && <MetaTag meta={APPROVAL_REASON_META} value={r.approvalReason} />}
-              </div>
+              <ApprovalChips approvals={r.approvals} exclude={["UNITS"]} />
             </Td>
             <Td>{fmtTime(r.checkInAt)}</Td>
             <Td>
@@ -150,16 +153,36 @@ const MonthlyRegister = () => {
               {r.checkOutPrefilled && <span className="ml-1 text-[10px] uppercase bg-violet-100 text-violet-700 px-1.5 rounded">System-filled</span>}
             </Td>
             <Td>{r.overtimeMinutes ? `${r.overtimeMinutes} min` : "—"}</Td>
-            <Td>{r.unitsCompleted != null ? <span className="flex items-center gap-2">{r.unitsCompleted} <StatusBadge meta={APPROVAL_STATUS_META} value={r.unitsApprovalStatus} size="sm" /></span> : "—"}</Td>
             <Td>
-              <button onClick={() => setDetailId(r.id)} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100" title="View raw record">
-                <Eye size={16} />
-              </button>
+              {r.unitsCompleted != null ? (
+                <span className="flex flex-col gap-1">
+                  {r.unitsCompleted}
+                  <ApprovalChips approvals={r.approvals} only={["UNITS"]} />
+                  {approvalOf(r.approvals, "UNITS")?.approvedUnits != null && Number(approvalOf(r.approvals, "UNITS").approvedUnits) !== Number(r.unitsCompleted) && (
+                    <span className="text-[11px] text-slate-500">{approvalOf(r.approvals, "UNITS").approvedUnits} approved</span>
+                  )}
+                </span>
+              ) : (
+                "—"
+              )}
+            </Td>
+            <Td>
+              <div className="flex items-center gap-1">
+                <button onClick={() => setDetailId(r.id)} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100" title="View the day">
+                  <Eye size={16} />
+                </button>
+                {canManual && r.credited && (
+                  <button onClick={() => setCorrectRow(r)} className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-50" title="Correct this day">
+                    <RotateCcw size={16} />
+                  </button>
+                )}
+              </div>
             </Td>
           </motion.tr>
         ))}
       </TableCard>
-      <AttendanceDetailModal open={!!detailId} attendanceId={detailId} onClose={() => setDetailId(null)} />
+      <AttendanceDetailModal open={!!detailId} attendanceId={detailId} onClose={() => setDetailId(null)} onCorrect={canManual ? (row) => setCorrectRow(row) : undefined} />
+      <CorrectDayDialog open={!!correctRow} row={correctRow} onClose={() => setCorrectRow(null)} onDone={() => setMonthKey((k) => k + 1)} />
     </PageShell>
   );
 };

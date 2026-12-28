@@ -15,19 +15,7 @@ const repeatParams = { indexes: null };
 
 export const VACANCY_STATUSES = ["DRAFT", "PUBLISHED", "CANCELLED", "COMPLETED"];
 export const VACANCY_TYPES = ["SALARY", "DAILY", "HOURLY", "PIECE_RATE"];
-export const PAYOUT_FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY"];
-export const WAGE_BASES = ["BASIC", "GROSS"];
 export const WEEK_DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
-export const FIELD_KEYS = [
-  "OVERTIME_TERMS",
-  "BONUS_PERCENT",
-  "EL_AMOUNT",
-  "PAYOUT_FREQUENCY",
-  "NIGHT_ALLOWANCE",
-  "TRIAL_PERIOD",
-  "WEEK_OFF_DAYS",
-  "LUNCH_TERMS",
-];
 export const REMOVAL_REASONS = ["PERFORMANCE", "MISCONDUCT", "ROLE_ENDED", "OTHER"];
 export const VACANCY_SORT_FIELDS = ["vacancyCode", "status", "vacancyType", "payRate", "startDate", "endDate", "createdAt"];
 
@@ -41,16 +29,40 @@ export const createVacancyAPI = (body) => javaApi.post(BASE, body).then(unwrap);
 export const updateVacancyAPI = (id, body) => javaApi.put(`${BASE}/${id}`, body).then(unwrap);
 // Hard delete, DRAFT only.
 export const deleteVacancyAPI = (id) => javaApi.delete(`${BASE}/${id}`).then(unwrap);
-// The ONLY response carrying hourlyEquivalentWageBase / warnings — capture it.
+// The ONLY response carrying warnings — capture and show them.
 export const publishVacancyAPI = (id) => javaApi.post(`${BASE}/${id}/publish`).then(unwrap);
+// -> { vacancyId, headcountRequired, locked, quote (VacancyPayQuote), totalForHeadcount }
 export const getVacancyCostPreviewAPI = (id) => javaApi.get(`${BASE}/${id}/cost-preview`).then(unwrap);
 export const getVacancyStatusHistoryAPI = (id, params = {}) =>
   javaApi.get(`${BASE}/${id}/status-history`, { params }).then(unwrap);
 
-// ---- Vacancy-type field config (32 rows, form metadata only) ------------------
-export const getFieldConfigAPI = () => javaApi.get(`${BASE}/type-field-config`).then(unwrap);
-export const updateFieldConfigAPI = (vacancyType, fieldKey, body) =>
-  javaApi.put(`${BASE}/type-field-config/${vacancyType}/${fieldKey}`, body).then(unwrap);
+// ---- Vacancy type rules (read-only; replaced Field Config) -------------------------
+// -> [{ vacancyType, payoutFrequency }] — payout is set by the server from the type: never send it.
+export const getVacancyTypeRulesAPI = () => javaApi.get(`${BASE}/type-rules`).then(unwrap);
+
+// ---- Pay (payroll redesign) — docs/payroll-api.md §6.12 ------------------------------
+// -> { vacancyType, payStructureVersionId, versionNo, effectiveFrom, overtimeOffered, options[] }
+export const getPayOptionsAPI = (vacancyType) => javaApi.get("/admin/payroll/pay-options", { params: { vacancyType } }).then(unwrap);
+// body: { vacancyType, companyId, companyAddressId, designationId, payRate, shiftStartTime, shiftEndTime,
+//   lunchDurationMinutes, lunchPaid, weekOffDays, overtimeAllowed, payValues, expectedWorkedShifts?, expectedUnits? }
+// Always send lunchDurationMinutes, lunchPaid and overtimeAllowed (0 / false included) -> VacancyPayQuote
+export const previewVacancyCostAPI = (body, options = {}) =>
+  javaApi.post("/admin/payroll/cost-preview", body, { signal: options.signal }).then(unwrap);
+// A published vacancy's locked pay terms; 404 for a draft.
+export const getVacancyPayTermsAPI = (vacancyId) => javaApi.get(`/admin/payroll/vacancies/${vacancyId}/pay-terms`).then(unwrap);
+
+// ---- Pay terms changes of running vacancies (step 2e, docs/payroll-api.md §6.12.1-6.12.6) ----
+// Every one of these is Super Admin only (gate on the superAdmin flag, never on a permission code).
+// Move body: { scope: "VACANCY" | "TYPE", vacancyId? (VACANCY only), payStructureVersionId, effectiveFrom, reason? }
+// The preview never needs a reason and never blocks a save; a save runs every check again.
+export const previewMovePayTermsAPI = (body) => javaApi.post("/admin/payroll/vacancies/pay-terms/move/preview", body).then(unwrap);
+export const movePayTermsAPI = (body) => javaApi.post("/admin/payroll/vacancies/pay-terms/move", body).then(unwrap);
+// Lock break body: { effectiveFrom, reason?, values: [{ componentId, value, startsAfterHours? }] } (1 to 20 changed values)
+export const previewBreakLockAPI = (vacancyId, body) => javaApi.post(`/admin/payroll/vacancies/${vacancyId}/pay-terms/break-lock/preview`, body).then(unwrap);
+export const breakLockAPI = (vacancyId, body) => javaApi.post(`/admin/payroll/vacancies/${vacancyId}/pay-terms/break-lock`, body).then(unwrap);
+// -> PayChangeView
+export const getPayChangeAPI = (changeId) => javaApi.get(`/admin/payroll/vacancies/pay-terms/changes/${changeId}`).then(unwrap);
+export const cancelPayChangeAPI = (changeId, reason) => javaApi.post(`/admin/payroll/vacancies/pay-terms/changes/${changeId}/cancel`, { reason }).then(unwrap);
 
 // ---- Applications / assignments -----------------------------------------------
 // No default sort on the backend — always pass one.

@@ -26,7 +26,6 @@ import {
   FileUser,
   Boxes,
   CreditCard,
-  LayoutPanelTop,
   Banknote,
   BookOpen,
   Percent,
@@ -35,8 +34,11 @@ import {
   Clock,
   ScanFace,
   RefreshCw,
-  SlidersHorizontal,
   CalendarCheck,
+  ListChecks,
+  Landmark,
+  Scale,
+  RotateCcw,
   ClipboardList,
   CalendarHeart,
   Wallet,
@@ -48,9 +50,11 @@ import {
   FileSpreadsheet,
   Gift,
   Tags,
+  Tag,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@/lib/navigation";
 import { useState, useEffect } from "react";
+import { getAttendanceApprovalSummaryAPI } from "../../../api/adminV1/attendanceAPI";
 import { useAuth } from "../../../common/hooks/useAuth";
 import { showLogoutConfirmation } from "../../admin/components/LogoutModal";
 import Swal from "sweetalert2";
@@ -101,12 +105,6 @@ const menuItems = [
         requiredPermission: { module: "vacancy_refill", action: "view" },
       },
       {
-        label: "Field Config",
-        path: "/admin/vacancies/field-config",
-        icon: SlidersHorizontal,
-        requiredPermission: { module: "vacancy", action: "manage_field_config" },
-      },
-      {
         label: "Demo Dash",
         path: "/admin/vacancies/demo-dash",
         icon: BarChart3,
@@ -142,6 +140,13 @@ const menuItems = [
         requiredPermission: { module: "attendance", action: "view" },
       },
       {
+        label: "Approvals",
+        path: "/admin/attendance/approvals",
+        icon: ListChecks,
+        badge: "approvals",
+        requiredPermission: { module: "attendance", action: "view" },
+      },
+      {
         label: "Monthly Register",
         path: "/admin/attendance/monthly",
         icon: ClipboardList,
@@ -174,53 +179,40 @@ const menuItems = [
     ],
   },
   {
-    // Java payroll module. No parent permission — shown when any sub-item is allowed.
-    id: "payroll",
-    label: "Payroll",
-    icon: Banknote,
-    path: "/admin/payroll/credits",
+    // Payroll Setup (payroll redesign). Reads need payroll.setup_view; most writes are Super Admin only.
+    id: "payroll-setup",
+    label: "Payroll Setup",
+    icon: Landmark,
+    path: "/admin/payroll-setup/pay-structures",
     subItems: [
       {
-        label: "Payroll Credits",
-        path: "/admin/payroll/credits",
-        icon: Receipt,
-        requiredPermission: { module: "payroll", action: "view_credits" },
+        label: "Pay Structures",
+        path: "/admin/payroll-setup/pay-structures",
+        icon: Layers,
+        requiredPermission: { module: "payroll", action: "setup_view" },
       },
       {
-        label: "Anomalies",
-        path: "/admin/payroll/anomalies",
-        icon: AlertTriangle,
-        requiredPermission: { module: "payroll", action: "manage_anomalies" },
+        label: "Statutory Components",
+        path: "/admin/payroll-setup/statutory",
+        icon: Scale,
+        requiredPermission: { module: "payroll", action: "setup_view" },
       },
       {
-        label: "Deductions",
-        path: "/admin/payroll/deductions",
-        icon: MinusCircle,
-        requiredPermission: { module: "deduction", action: "view" },
-      },
-      {
-        label: "Month Close",
-        path: "/admin/payroll/month-close",
-        icon: Lock,
-        requiredPermission: { module: "payroll", action: "close_month" },
-      },
-      {
-        label: "Payroll Reports",
-        path: "/admin/payroll/reports",
-        icon: FileSpreadsheet,
-        requiredPermission: { module: "payroll", action: "view_reports" },
-      },
-      {
-        label: "Configuration",
-        path: "/admin/payroll/configuration",
-        icon: Settings,
-        // Visible when any one of the four configuration resources is viewable.
+        label: "Deduction Types",
+        path: "/admin/payroll-setup/deduction-types",
+        icon: Tag,
+        // The API's read rule: any one of the three codes (payroll.setup_view alone can't read the list).
         anyOf: [
-          { module: "payroll_rate", action: "view" },
-          { module: "payroll_setting", action: "view" },
-          { module: "pay_component", action: "view" },
-          { module: "pay_component_statutory_mapping", action: "view" },
+          { module: "payroll", action: "deduction_type_manage" },
+          { module: "deduction", action: "view" },
+          { module: "deduction", action: "create" },
         ],
+      },
+      {
+        label: "Payroll Settings",
+        path: "/admin/payroll-setup/settings",
+        icon: Settings,
+        requiredPermission: { module: "payroll", action: "setup_view" },
       },
     ],
   },
@@ -374,12 +366,6 @@ const menuItems = [
           module: "payroll",
           action: ["view_deductions", "manage_deductions"],
         },
-      },
-      {
-        label: "Salary Structure",
-        path: "/admin/salary-structure",
-        icon: LayoutPanelTop,
-        requiredPermission: { module: "payroll", action: "view" },
       },
       // { label: "TDS Settings", path: "/admin/tds-settings", icon: List },
     ],
@@ -544,9 +530,9 @@ const menuItems = [
 ];
 
 // Only these sections run on the new Java backend so far.
-const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "uniform", "staff", "roles", "industries", "minimum-wage"];
+const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "payroll-setup", "uniform", "staff", "roles", "industries", "minimum-wage"];
 // Sections whose every page lives under /admin/<id>/ — keep their dropdown open on any of them.
-const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll", "uniform"];
+const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll", "payroll-setup", "uniform"];
 const visibleMenuItems = LEGACY_ADMIN_FEATURES
   ? menuItems
   : menuItems.filter((item) => ADMIN_V1_SECTIONS.includes(item.id));
@@ -589,6 +575,26 @@ export default function Sidebar({ isOpen, onClose }) {
     return saved ? JSON.parse(saved) : false;
   });
   const { hasPermission, loading, permissions } = useAdminPermissions();
+
+  // Approvals badge: pending count (overdue shown in red). Read once on navigation
+  // and after each decision — no polling.
+  const [approvalsBadge, setApprovalsBadge] = useState(null);
+  const canSeeApprovals = !loading && hasPermission("attendance", "view");
+  useEffect(() => {
+    if (!canSeeApprovals) return undefined;
+    let alive = true;
+    const load = () =>
+      getAttendanceApprovalSummaryAPI()
+        .then((r) => alive && setApprovalsBadge({ pending: r?.pending || 0, overdue: r?.overdue || 0 }))
+        .catch(() => alive && setApprovalsBadge(null));
+    load();
+    window.addEventListener("atw:approvals-changed", load);
+    return () => {
+      alive = false;
+      window.removeEventListener("atw:approvals-changed", load);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSeeApprovals, location.pathname]);
 
   // const toggleDropdown = (id) => {
   //   if (isCollapsed) return;
@@ -663,7 +669,6 @@ export default function Sidebar({ isOpen, onClose }) {
     return (
       isPathActive("/admin/deductionsettings") ||
       isPathActive("/admin/deductionsettings/templates") ||
-      isPathActive("/admin/salary-structure") ||
       isPathActive("/admin/tds-settings")
     );
   };
@@ -1019,6 +1024,14 @@ export default function Sidebar({ isOpen, onClose }) {
                             {!isCollapsed && (
                               <span className="font-medium text-left whitespace-normal break-words leading-tight">
                                 {sub.label}
+                              </span>
+                            )}
+                            {!isCollapsed && sub.badge === "approvals" && approvalsBadge?.pending > 0 && (
+                              <span
+                                title={approvalsBadge.overdue ? `${approvalsBadge.overdue} overdue` : "Waiting for a decision"}
+                                className={`ml-auto text-[11px] font-semibold px-1.5 rounded-full ${approvalsBadge.overdue ? "bg-red-500 text-white" : "bg-white/25 text-white"}`}
+                              >
+                                {approvalsBadge.pending}
                               </span>
                             )}
                           </motion.button>

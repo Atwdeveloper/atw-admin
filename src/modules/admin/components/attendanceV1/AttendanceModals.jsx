@@ -6,11 +6,11 @@ import {
   CalendarPlus,
   Camera,
   CheckCircle2,
-  ClipboardCheck,
   Clock3,
   Cpu,
   Fingerprint,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   MapPin,
@@ -22,31 +22,29 @@ import {
 } from "lucide-react";
 import FaceScanner from "../../../attendance/FaceScanner";
 import {
-  approveAttendanceAPI,
   applyLeaveAPI,
-  approveUnitsAPI,
   checkInAPI,
   checkOutAPI,
   getAttendanceAPI,
+  getAttendanceHistoryAPI,
   recordBulkManualAttendanceAPI,
   recordManualAttendanceAPI,
   recordUnitsAPI,
 } from "../../../../api/adminV1/attendanceAPI";
 import { apiError } from "../../../../api/javaApi";
-import { useEntityNames } from "../../adminhooks/useEngineData";
 import { showBulkSummary } from "../../utils/workerUtils";
 import {
-  APPROVAL_REASON_META,
   APPROVAL_STATUS_META,
+  APPROVAL_SUBJECT_META,
   ATTENDANCE_STATUS_META,
   ENTRY_METHOD_META,
   fmtDate,
   fmtDateTime,
   fromLocalInput,
-  toLocalInput,
   todayISO,
 } from "../../utils/engineMeta";
 import { AssignmentPicker } from "../engine/pickers";
+import { ApprovalChips, CreditedBadge, decidedByName } from "./ApprovalParts";
 import { Card, DetailItem, Field, MetaTag, Modal, ModalFooter, Notice, StatusBadge, SubmitButton, TextInput, showApiError } from "../engine/ui";
 
 // ---- Manual entry (single or bulk) ---------------------------------------------------
@@ -101,14 +99,14 @@ export const ManualEntryModal = ({ open, onClose, preset, bulk = false, onSaved 
         showBulkSummary({ title: "Bulk Manual Entry", verb: "recorded", result, nameOf: (id) => names[id] || id, noun: ["day", "days"] });
       } else {
         const res = await recordManualAttendanceAPI({ ...base, vacancyApplicationId: pick.assignmentIds[0] });
-        const status = res?.row?.approvalStatus;
+        const entries = (res?.row?.approvals || []).filter((a) => ["MANUAL_ENTRY", "OVERTIME", "WEEK_OFF_WORK"].includes(a.subject) && a.status !== "CANCELLED");
+        const allSelf = entries.length > 0 && entries.every((a) => a.status === "SELF_APPROVED");
         Swal.fire({
           icon: "success",
           title: "Attendance recorded",
-          html:
-            status === "SELF_APPROVED"
-              ? "No other admin holds <b>attendance.approve</b>, so it was <b>self-approved</b> under your name."
-              : "It's now <b>pending approval</b> by a different admin.",
+          html: allSelf
+            ? "Recorded and <b>self-approved</b> (no other admin could approve it)."
+            : "Recorded. <b>Another admin must approve it</b> in Attendance → Approvals.",
         });
       }
       onSaved?.();
@@ -159,8 +157,8 @@ export const ManualEntryModal = ({ open, onClose, preset, bulk = false, onSaved 
           </Field>
         </div>
         <Notice tone="info">
-          A different admin must approve it, unless nobody else holds the approve permission — then it's self-approved immediately. Re-recording an existing day
-          corrects it and resets its approval.
+          A different admin must approve it, unless nobody else holds the approve permission — then it's self-approved immediately. Re-recording a day that
+          isn't credited yet replaces it. A day already credited to payroll is locked: change it with a correction request.
         </Notice>
       </div>
     </Modal>
@@ -190,14 +188,15 @@ export const FacePunch = ({ assignment, kind, onClose, onDone }) => {
       const call = kind === "check-in" ? checkInAPI : checkOutAPI;
       const res = await call(assignment.id, { file: blob, ...(coords || {}), mockLocation: false, deviceId: "admin-console" });
       onClose();
-      const pending = res.approvalStatus === "PENDING_APPROVAL";
+      const pendingList = (res.approvals || []).filter((a) => a.status === "PENDING");
+      const pending = pendingList.length > 0;
       Swal.fire({
         icon: pending ? "info" : "success",
         title: kind === "check-in" ? "Checked in" : "Checked out",
         html: `<div class="text-sm text-gray-700 space-y-1">
           <p>${name} — ${fmtDate(res.attendanceDate)}</p>
           ${res.overtimeMinutes ? `<p>Overtime: <b>${res.overtimeMinutes} min</b></p>` : ""}
-          ${pending ? `<p class="text-amber-700">Routed to approval: ${APPROVAL_REASON_META[res.approvalReason]?.label || res.approvalReason}</p>` : ""}
+          ${pendingList.map((a) => `<p class="text-amber-700">Routed to approval: ${APPROVAL_SUBJECT_META[a.subject]?.label || a.subject}</p>`).join("")}
         </div>`,
       });
       onDone?.(res);
@@ -235,98 +234,6 @@ export const confirmPunch = async (assignment, kind) =>
     })
   ).isConfirmed;
 
-// ---- Approve (day-level) ------------------------------------------------------------------------------
-// row: AttendanceReportRowResponse. Hides the action for the recorder (maker-checker).
-export const ApproveAttendanceModal = ({ row, open, onClose, onSaved }) => {
-  const [detail, setDetail] = useState(null);
-  const [edited, setEdited] = useState("");
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const names = useEntityNames({ adminIds: [detail?.recordedByAdminId] });
-
-  useEffect(() => {
-    if (!open || !row) return;
-    setDetail(null);
-    setEdited(toLocalInput(row.checkOutAt));
-    setError(null);
-    getAttendanceAPI(row.id)
-      .then(setDetail)
-      .catch(() => setDetail({}));
-  }, [open, row]);
-
-  if (!row) return null;
-  const forgotten = row.approvalReason === "FORGOTTEN_CHECKOUT";
-  const recorderIsMe = detail?.recordedByAdminId && detail.recordedByAdminId === names.meId;
-  const ceiling = forgotten ? toLocalInput(row.checkOutAt) : undefined;
-
-  const submit = async () => {
-    const changed = edited && edited !== toLocalInput(row.checkOutAt);
-    if (changed) {
-      if (row.checkInAt && edited < toLocalInput(row.checkInAt)) return setError("Check-out can't be before check-in");
-      if (forgotten && edited > ceiling) return setError("A forgotten check-out can only move earlier than the scheduled shift-end");
-    }
-    setBusy(true);
-    try {
-      await approveAttendanceAPI(row.id, changed ? fromLocalInput(edited) : null);
-      Swal.fire({ icon: "success", title: "Attendance approved", timer: 1500, showConfirmButton: false });
-      onSaved?.();
-      onClose();
-    } catch (err) {
-      showApiError(err, "Could not approve");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      busy={busy}
-      icon={ClipboardCheck}
-      iconTone="bg-green-100 text-green-600"
-      title={`Approve ${row.workerName}`}
-      subtitle={`${fmtDate(row.attendanceDate)} · ${APPROVAL_REASON_META[row.approvalReason]?.label || "Manual entry"}`}
-      footer={
-        <ModalFooter onCancel={onClose} busy={busy}>
-          {!recorderIsMe && (
-            <SubmitButton tone="green" busy={busy} disabled={!detail} onClick={submit}>
-              Approve
-            </SubmitButton>
-          )}
-        </ModalFooter>
-      }
-    >
-      {!detail ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <DetailItem label="Check-in" value={fmtDateTime(row.checkInAt)} />
-            <DetailItem label={row.checkOutPrefilled ? "Check-out (system-filled)" : "Check-out"} value={fmtDateTime(row.checkOutAt)} />
-            <DetailItem label="Recorded by" value={detail.recordedByAdminId ? names.adminName(detail.recordedByAdminId) : "Online punch"} />
-            <DetailItem label="Overtime" value={row.overtimeMinutes ? `${row.overtimeMinutes} min` : "None"} />
-          </div>
-          {recorderIsMe ? (
-            <Notice tone="warning">You recorded this entry, so you can't approve it — a different admin must.</Notice>
-          ) : (
-            <Field
-              label="Correct check-out (optional)"
-              error={error}
-              hint={forgotten ? "Pre-filled from the scheduled shift-end — it can only move earlier, to the real departure time." : "Leave as-is to approve exactly as recorded."}
-            >
-              <TextInput type="datetime-local" value={edited} max={ceiling} min={toLocalInput(row.checkInAt) || undefined} onChange={(e) => (setEdited(e.target.value), setError(null))} error={error} />
-            </Field>
-          )}
-          <p className="text-xs text-slate-500">Any edit is logged as an adjustment. There is no reject action for attendance.</p>
-        </div>
-      )}
-    </Modal>
-  );
-};
-
 // ---- PIECE_RATE units -------------------------------------------------------------------------------
 export const RecordUnitsModal = ({ row, open, onClose, onSaved }) => {
   const [units, setUnits] = useState("");
@@ -348,7 +255,7 @@ export const RecordUnitsModal = ({ row, open, onClose, onSaved }) => {
       Swal.fire({
         icon: "success",
         title: "Units recorded",
-        html: res?.row?.unitsApprovalStatus === "SELF_APPROVED" ? "Self-approved — no other admin can approve." : "Pending approval by a different admin.",
+        html: (res?.row?.approvals || []).find((a) => a.subject === "UNITS")?.status === "SELF_APPROVED" ? "Self-approved — no other admin can approve." : "Pending approval by a different admin, in Attendance → Approvals.",
       });
       onSaved?.();
       onClose();
@@ -375,31 +282,12 @@ export const RecordUnitsModal = ({ row, open, onClose, onSaved }) => {
         </ModalFooter>
       }
     >
-      <Field label="Units Completed" required error={error} hint="Re-recording overwrites the figure and sends it back for approval.">
+      <Field label="Units Completed" required error={error} hint="Re-recording replaces the figure and sends it back for approval. Not possible once the day is credited.">
         <TextInput inputMode="decimal" value={units} onChange={(e) => /^\d*\.?\d*$/.test(e.target.value) && (setUnits(e.target.value), setError(null))} error={error} placeholder="e.g. 48.5" />
       </Field>
       <p className="text-xs text-slate-500 mt-3">A day's payroll credit waits until its units are approved.</p>
     </Modal>
   );
-};
-
-export const approveUnits = async (row, onSaved) => {
-  const ok = await Swal.fire({
-    title: "Approve units?",
-    html: `<p class="text-sm">${String(row.workerName).replace(/</g, "")} — <b>${row.unitsCompleted}</b> units on ${fmtDate(row.attendanceDate)}.</p>`,
-    icon: "question",
-    showCancelButton: true,
-    confirmButtonText: "Approve units",
-    confirmButtonColor: "#16a34a",
-  });
-  if (!ok.isConfirmed) return;
-  try {
-    await approveUnitsAPI(row.id);
-    Swal.fire({ icon: "success", title: "Units approved", timer: 1400, showConfirmButton: false });
-    onSaved?.();
-  } catch (err) {
-    showApiError(err, "Could not approve units");
-  }
 };
 
 // ---- Leave ------------------------------------------------------------------------------------------
@@ -482,12 +370,22 @@ export const ApplyLeaveModal = ({ open, onClose, preset, onSaved }) => {
 };
 
 // ---- Raw-facts detail ----------------------------------------------------------------------------------
-export const AttendanceDetailModal = ({ attendanceId, open, onClose }) => {
+// The day view: raw facts, every decision, the changes, and (credited) the lock with "Correct this day".
+// onCorrect(row) opens the correction dialog; the day is re-read on demand because crediting runs
+// in the background a moment after a day becomes final.
+export const AttendanceDetailModal = ({ attendanceId, open, onClose, onCorrect }) => {
   const [a, setA] = useState(null);
-  const names = useEntityNames({ adminIds: [a?.recordedByAdminId, a?.approvedByAdminId] });
+  // Who decided what comes in the payload (decidedBy.name): no id -> name lookups.
+  const [history, setHistory] = useState(null); // { row, recordedBy, approvalHistory[], adjustments[] }
+  const refreshHistory = () =>
+    getAttendanceHistoryAPI(attendanceId)
+      .then(setHistory)
+      .catch(() => setHistory({ approvalHistory: [], adjustments: [] }));
   useEffect(() => {
     if (!open || !attendanceId) return;
     setA(null);
+    setHistory(null);
+    refreshHistory();
     getAttendanceAPI(attendanceId)
       .then(setA)
       .catch((e) => {
@@ -523,7 +421,20 @@ export const AttendanceDetailModal = ({ attendanceId, open, onClose }) => {
       title="Attendance Record"
       subtitle={a ? fmtDate(a.attendanceDate) : undefined}
       badge={a && <StatusBadge meta={ATTENDANCE_STATUS_META} value={a.status} />}
-      footer={<ModalFooter onCancel={onClose} cancelLabel="Close" left={a && <MetaTag meta={ENTRY_METHOD_META} value={a.entryMethod} />} />}
+      footer={
+        <ModalFooter onCancel={onClose} cancelLabel="Close" left={a && <MetaTag meta={ENTRY_METHOD_META} value={a.entryMethod} />}>
+          {a && (
+            <button onClick={refreshHistory} className="px-3 py-2 text-sm text-slate-600 border border-slate-300 rounded-lg hover:bg-slate-50" title="Payroll credits a day a moment after it becomes final">
+              Refresh
+            </button>
+          )}
+          {history?.row?.credited && onCorrect && (
+            <button onClick={() => (onClose(), onCorrect(history.row))} className="px-4 py-2 text-sm rounded-lg bg-orange-500 text-white hover:bg-orange-600">
+              Correct this day
+            </button>
+          )}
+        </ModalFooter>
+      }
     >
       {!a ? (
         <div className="flex justify-center py-10">
@@ -531,19 +442,62 @@ export const AttendanceDetailModal = ({ attendanceId, open, onClose }) => {
         </div>
       ) : (
         <div className="space-y-5">
+          {history?.row?.credited && (
+            <Notice tone="neutral" icon={Lock}>
+              <b>Credited to payroll.</b> This day's attendance is locked. Overtime or week-off work still waiting can be decided; anything else changes only through a correction request, which a different admin approves.
+            </Notice>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {side("checkIn", "Check-in", LogIn)}
             {side("checkOut", "Check-out", LogOut)}
           </div>
-          <Card title="Approval" icon={<CheckCircle2 className="text-green-500" />}>
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-              <DetailItem label="Day-level status" value={<StatusBadge meta={APPROVAL_STATUS_META} value={a.approvalStatus} />} />
-              <DetailItem label="Reason" value={a.approvalReason ? APPROVAL_REASON_META[a.approvalReason]?.label : "—"} />
-              <DetailItem label="Overtime" value={a.overtimeMinutes ? `${a.overtimeMinutes} min` : "None"} />
-              <DetailItem label="Recorded by" value={a.recordedByAdminId ? names.adminName(a.recordedByAdminId) : "Online punch"} />
-              <DetailItem label="Approved by" value={a.approvedByAdminId ? names.adminName(a.approvedByAdminId) : "—"} />
-              <DetailItem label="Approved on" value={a.approvedAt ? fmtDateTime(a.approvedAt) : "—"} />
+          <Card title="Decisions" icon={<CheckCircle2 className="text-green-500" />} right={<CreditedBadge credited={history?.row?.credited} />}>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+              <DetailItem label="Current decisions" value={<ApprovalChips approvals={history?.row?.approvals ?? a.approvals} />} />
+              <DetailItem label="Overtime" value={history?.row?.overtimeMinutes ? `${history.row.overtimeMinutes} min` : "None"} />
+              <DetailItem label="Entered by" value={history?.recordedBy?.name || (a.entryMethod === "ONLINE_PUNCH" ? "Online punch" : "—")} />
             </div>
+            {!history ? (
+              <p className="text-xs text-slate-400">Loading history…</p>
+            ) : history.approvalHistory?.length ? (
+              <ul className="space-y-2">
+                {history.approvalHistory.map((h) => (
+                  <li key={h.id} className="flex flex-wrap items-center gap-2 text-sm border border-slate-100 rounded-lg px-3 py-2">
+                    <StatusBadge meta={APPROVAL_STATUS_META} value={h.status} size="sm" />
+                    <span className="font-medium text-slate-700">{APPROVAL_SUBJECT_META[h.subject]?.label || h.subject}</span>
+                    <span className="text-xs text-slate-500">
+                      asked {fmtDateTime(h.requestedAt)}
+                      {h.requestedBy?.name ? ` by ${h.requestedBy.name}` : ""}
+                    </span>
+                    {h.decidedAt && (
+                      <span className="text-xs text-slate-500">
+                        · {h.status === "CANCELLED" ? "cancelled" : "decided"} {fmtDateTime(h.decidedAt)}
+                        {h.status !== "CANCELLED" && ` by ${decidedByName(h)}`}
+                      </span>
+                    )}
+                    {h.approvedMinutes != null && <span className="text-xs text-slate-500">· {h.approvedMinutes} of {h.requestedMinutes} min</span>}
+                    {h.approvedUnits != null && <span className="text-xs text-slate-500">· {h.approvedUnits} of {h.requestedUnits} units</span>}
+                    {h.rejectReason && <span className="text-xs text-red-600">· {h.rejectReason}</span>}
+                    {h.supersededAt && <span className="text-[11px] text-slate-400">· replaced</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-slate-400">No decisions were needed for this day.</p>
+            )}
+            {history?.adjustments?.length > 0 && (
+              <div className="mt-4">
+                <p className="text-xs font-semibold text-slate-500 uppercase mb-1">Changes</p>
+                <ul className="space-y-1 text-xs text-slate-600">
+                  {history.adjustments.map((j) => (
+                    <li key={j.id}>
+                      {j.fieldName}: {j.oldValue ?? "—"} → {j.newValue ?? "—"} · {j.changedBy?.name || "—"} · {fmtDateTime(j.createdAt)}
+                      {j.reason ? ` · ${j.reason}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </Card>
           <p className="text-xs text-slate-500 flex items-center gap-1">
             <Cpu size={12} /> GPS, mock-location and device are stored as raw facts — they never block a punch (no geofencing yet).

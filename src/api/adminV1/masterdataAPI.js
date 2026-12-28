@@ -132,6 +132,10 @@ export const getDesignationAPI = (id) => javaApi.get(`${BASE}/designations/${id}
 export const createDesignationAPI = (body) => javaApi.post(`${BASE}/designations`, body).then(unwrap);
 // update body: { name, industryIds } — never touches skillCategoryId (use the two calls below)
 export const updateDesignationAPI = (id, body) => javaApi.put(`${BASE}/designations/${id}`, body).then(unwrap);
+// Super Admin. null removes the cap; a value is at least 0.01 with up to 8 integer and 2 decimal digits.
+// The cap is checked at publish: never compare pay against it in the browser.
+export const updateDesignationGrossPayCapAPI = (id, maxDailyGrossPayCap) =>
+  javaApi.put(`${BASE}/designations/${id}/gross-pay-cap`, { maxDailyGrossPayCap }).then(unwrap);
 export const setDesignationStatusAPI = setStatus("designations");
 export const bulkDesignationStatusAPI = bulkStatus("designations");
 export const deleteDesignationAPI = remove("designations");

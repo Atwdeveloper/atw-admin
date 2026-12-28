@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Calendar, CheckCircle2, MinusCircle, Plus, Repeat, Tag, Users, Wallet, XCircle } from "lucide-react";
 import { tableRowVariants } from "../../../../common/utils/motionVariants";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
 import SortableHeader from "../../../../common/components/SortableHeader";
-import { DEDUCTION_APPROVAL_STATUSES, DEDUCTION_TYPES, decideDeductionAPI, getDeductionsAPI } from "../../../../api/adminV1/payrollAPI";
+import { DEDUCTION_APPROVAL_STATUSES, decideDeductionAPI, getDeductionsAPI } from "../../../../api/adminV1/payrollAPI";
+import { getDeductionTypesAPI } from "../../../../api/adminV1/payrollSetupAPI";
 import { useEntityNames, usePagedList } from "../../adminhooks/useEngineData";
 import { MultiFilter } from "../../components/worker/ListingFilters";
 import { CompanySelect, WorkerSelect } from "../../components/engine/pickers";
@@ -15,7 +16,6 @@ import {
   FilterPanel,
   FilterToggle,
   ListHeader,
-  MetaTag,
   PageShell,
   Pagination,
   PrimaryButton,
@@ -29,15 +29,24 @@ import {
   toast,
 } from "../../components/engine/ui";
 import DeductionModal from "../../components/payrollV1/DeductionModal";
-import { DEDUCTION_APPROVAL_META, DEDUCTION_TYPE_META, fmtDate, fmtDateTime, money } from "../../utils/engineMeta";
+import { DEDUCTION_APPROVAL_META, fmtDate, fmtDateTime, money } from "../../utils/engineMeta";
 
-const DEFAULT = { companyId: "", workerId: "", types: [], approvalStatuses: [], from: "", to: "" };
+const DEFAULT = { companyId: "", workerId: "", deductionTypeIds: [], approvalStatuses: [], from: "", to: "" };
 
 const Deductions = () => {
   const { hasPermission, loading: permLoading } = useAdminPermissions();
   const [filters, setFilters] = useState(DEFAULT);
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [modal, setModal] = useState(null);
+  // All types (inactive ones too), so deductions of a retired type can still be found.
+  const [typeOptions, setTypeOptions] = useState([]);
+  useEffect(() => {
+    if (!hasPermission("deduction", "view")) return;
+    getDeductionTypesAPI()
+      .then((l) => setTypeOptions((l || []).map((t) => ({ id: t.id, name: t.status === "INACTIVE" ? `${t.name} (inactive)` : t.name }))))
+      .catch(() => setTypeOptions([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permLoading]);
   const list = usePagedList({
     fetcher: getDeductionsAPI,
     filters,
@@ -46,7 +55,7 @@ const Deductions = () => {
     toQuery: (f) => ({
       companyId: f.companyId || undefined,
       workerId: f.workerId || undefined,
-      types: f.types.length ? f.types : undefined,
+      deductionTypeIds: f.deductionTypeIds.length ? f.deductionTypeIds : undefined,
       approvalStatuses: f.approvalStatuses.length ? f.approvalStatuses : undefined,
       createdFrom: f.from || undefined,
       createdTo: f.to || undefined,
@@ -66,7 +75,7 @@ const Deductions = () => {
 
   const decide = async (d, approved) => {
     const ok = await confirmAction({
-      title: approved ? "Approve this custom deduction?" : "Reject this custom deduction?",
+      title: approved ? "Approve this deduction?" : "Reject this deduction?",
       html: `<p class="text-sm text-gray-700">${money(d.amount)} ${d.recurring ? "per credited day" : "once"} for <b>${String(names.workerName(d.workerId)).replace(/</g, "")}</b>.${d.reason ? `<br/><span class="text-gray-500">“${String(d.reason).replace(/</g, "")}”</span>` : ""}</p>`,
       confirmText: approved ? "Approve" : "Reject",
       danger: !approved,
@@ -82,7 +91,7 @@ const Deductions = () => {
 
   return (
     <PageShell>
-      <ListHeader title="Deductions" count={list.totalRecords} countIcon={MinusCircle} attached={filtersVisible} subtitle="Food, accommodation, travel and custom deductions from workers' pay.">
+      <ListHeader title="Deductions" count={list.totalRecords} countIcon={MinusCircle} attached={filtersVisible} subtitle="Company-side deductions from workers' pay. Types are managed in Payroll Setup → Deduction Types.">
         <FilterToggle open={filtersVisible} onClick={() => setFiltersVisible((v) => !v)} />
         {canCreate && (
           <>
@@ -103,7 +112,7 @@ const Deductions = () => {
         <div className="w-64">
           <WorkerSelect value={filters.workerId} onChange={(w) => set("workerId", w?.id || "")} compact />
         </div>
-        <MultiFilter icon={Tag} placeholder="Type" options={DEDUCTION_TYPES.map((t) => ({ id: t, name: DEDUCTION_TYPE_META[t].label }))} selected={filters.types} onChange={(v) => set("types", v)} />
+        <MultiFilter icon={Tag} placeholder="Type" options={typeOptions} selected={filters.deductionTypeIds} onChange={(v) => set("deductionTypeIds", v)} />
         <MultiFilter icon={CheckCircle2} placeholder="Approval" options={DEDUCTION_APPROVAL_STATUSES.map((s) => ({ id: s, name: DEDUCTION_APPROVAL_META[s].label }))} selected={filters.approvalStatuses} onChange={(v) => set("approvalStatuses", v)} />
         <div className="flex items-center gap-2">
           <Calendar size={16} className="text-gray-400" />
@@ -125,7 +134,7 @@ const Deductions = () => {
           <>
             <Th>Worker</Th>
             <Th>Company</Th>
-            <SortableHeader label="Type" sortKey="deductionType" sortConfig={list.sortConfig} onSort={list.handleSort} />
+            <Th>Type</Th>
             <SortableHeader label="Amount" sortKey="amount" sortConfig={list.sortConfig} onSort={list.handleSort} className="text-right" />
             <SortableHeader label="Frequency" sortKey="recurring" sortConfig={list.sortConfig} onSort={list.handleSort} />
             <SortableHeader label="Approval" sortKey="approvalStatus" sortConfig={list.sortConfig} onSort={list.handleSort} />
@@ -136,13 +145,13 @@ const Deductions = () => {
       >
         {list.rows.map((d, i) => {
           const mine = d.requestedByAdminId && d.requestedByAdminId === names.meId;
-          const decidable = d.deductionType === "CUSTOM" && d.approvalStatus === "PENDING_APPROVAL" && canApprove && !mine;
+          const decidable = d.approvalStatus === "PENDING_APPROVAL" && canApprove && !mine;
           return (
             <motion.tr key={d.id} variants={tableRowVariants} initial="hidden" animate="visible" transition={{ delay: i * 0.03 }} className="border-b border-gray-200 hover:bg-gray-50">
               <Td className="font-medium text-gray-900">{names.workerName(d.workerId)}</Td>
               <Td>{names.companyName(d.companyId)}</Td>
               <Td>
-                <MetaTag meta={DEDUCTION_TYPE_META} value={d.deductionType} />
+                <span className="font-medium text-gray-800">{d.deductionTypeName || "—"}</span>
                 {d.reason && <p className="text-xs text-gray-400 max-w-[14rem] truncate" title={d.reason}>{d.reason}</p>}
               </Td>
               <Td className="text-right whitespace-nowrap">{money(d.amount)}</Td>
@@ -158,7 +167,7 @@ const Deductions = () => {
                 )}
               </Td>
               <Td>
-                {/* Food / accommodation / travel are permanently "not required" — keep the column quiet for them. */}
+                {/* A type that needed no approval is "not required" for good — keep the column quiet. */}
                 {d.approvalStatus === "NOT_REQUIRED" ? (
                   <span className="text-xs text-slate-400">—</span>
                 ) : (
@@ -173,7 +182,7 @@ const Deductions = () => {
                 <p className="text-xs text-gray-400">by {names.adminName(d.requestedByAdminId)}</p>
               </Td>
               <Td>
-                {d.deductionType === "CUSTOM" && d.approvalStatus === "PENDING_APPROVAL" && mine && canApprove ? (
+                {d.approvalStatus === "PENDING_APPROVAL" && mine && canApprove ? (
                   <span className="text-xs text-slate-400" title="A different admin must decide a deduction you requested">Awaiting another admin</span>
                 ) : (
                   <RowActions

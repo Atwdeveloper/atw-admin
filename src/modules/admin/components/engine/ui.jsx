@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Swal from "sweetalert2";
-import { AlertCircle, ChevronRight, Filter, Loader2, MoreVertical, ShieldOff, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronRight, Filter, Loader2, MinusCircle, MoreVertical, ShieldOff, X } from "lucide-react";
 import { useNavigate } from "@/lib/navigation";
 import ActionMenuPortal from "../../../../common/components/ActionMenuPortal";
 import { containerVariants, itemVariants } from "../../../../common/utils/motionVariants";
@@ -18,25 +18,63 @@ import { TOKENS } from "../../utils/engineMeta";
 const escapeHtml = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-// Every failure dialog goes through here: a specific message for codes we map,
-// a distinct "configuration gap" treatment for PAYROLL_RATE_NOT_CONFIGURED, and
+// Every failure dialog goes through here: the server's message, one bullet per
+// problem of a 422 (field-less ones included), a distinct "configuration gap"
+// treatment for PAYROLL_RATE_NOT_CONFIGURED, an info look for DAY_CREDITED, and
 // the traceId for support.
 export const showApiError = (error, title = "Something went wrong", fallback) => {
   const err = apiError(error, fallback);
   const configGap = err.code === "PAYROLL_RATE_NOT_CONFIGURED";
+  const credited = err.code === "DAY_CREDITED";
+  const list = err.fieldErrorList || [];
+  // With one problem the server's message already is that problem: don't repeat it.
+  const showList = list.length > 1 || (list.length === 1 && list[0].message !== err.message);
+  const listHtml = showList
+    ? `<ul class="text-sm text-gray-700 text-left list-disc pl-5 mt-3 space-y-1">${list
+        .map((f) => `<li>${f.field ? `<span class="font-medium">${escapeHtml(f.field)}</span>: ` : ""}${escapeHtml(f.message)}</li>`)
+        .join("")}</ul>`
+    : "";
   Swal.fire({
-    icon: configGap ? "warning" : "error",
-    title: configGap ? "ATW configuration gap" : title,
+    icon: configGap ? "warning" : credited ? "info" : "error",
+    title: configGap ? "ATW configuration gap" : credited ? "Already credited to payroll" : title,
     html: `
       <div class="text-sm text-gray-700">${escapeHtml(err.message)}</div>
-      ${configGap ? `<p class="text-xs text-amber-700 mt-3">A payroll rate/setting is not configured on ATW's side. Retrying with different input won't help — an admin must configure it under Payroll → Configuration first.</p>` : ""}
+      ${listHtml}
+      ${configGap ? `<p class="text-xs text-amber-700 mt-3">A payroll setting has no value for that date. Retrying with different input won't help. A Super Admin must set it in Payroll Setup → Payroll Settings.</p>` : ""}
       ${err.traceId ? `<p class="text-[11px] text-gray-400 mt-3">Trace ID: <span class="font-mono select-all">${escapeHtml(err.traceId)}</span></p>` : ""}`,
   });
   return err;
 };
 
-export const toast = (title, icon = "success") =>
-  Swal.fire({ icon, title, timer: 1600, showConfirmButton: false });
+// ONE look for "make this active / inactive" everywhere (menus, icon buttons, dialogs):
+// Activate = green check-circle, Deactivate = minus-circle, and the words are always
+// "Activate" / "Deactivate" (never "Make active", "Enable", "Toggle"). The badge that shows the
+// current state still says Active / Inactive. Pass the CURRENT state.
+export const ActivateIcon = CheckCircle2;
+export const DeactivateIcon = MinusCircle;
+export const statusAction = (isActive) =>
+  isActive
+    ? { label: "Deactivate", icon: MinusCircle, tone: "red", hover: "hover:bg-red-50 hover:text-red-600" }
+    : { label: "Activate", icon: CheckCircle2, tone: "green", hover: "hover:bg-green-50 hover:text-green-600" };
+
+// Short messages are a quick auto-closing toast. A long one (the server appends "⚠️ …" notes to it)
+// would be cut off and vanish in 1.6s, so it gets a readable dialog the admin closes themselves.
+export const toast = (title, icon = "success") => {
+  const text = String(title ?? "");
+  if (text.length <= 60) return Swal.fire({ icon, title: text, timer: 1600, showConfirmButton: false });
+  const [main, ...notes] = text.split(/\s*⚠️\s*/).filter(Boolean);
+  return Swal.fire({
+    icon: notes.length ? "warning" : icon,
+    title: notes.length ? "Saved, with a note" : "Done",
+    width: 520,
+    confirmButtonText: "OK",
+    confirmButtonColor: "#2563eb",
+    html: `<div class="text-sm text-gray-700 text-left leading-relaxed space-y-3">
+      <p>${escapeHtml(main)}</p>
+      ${notes.map((n) => `<p class="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2">${escapeHtml(n)}</p>`).join("")}
+    </div>`,
+  });
+};
 
 export const confirmAction = async ({ title, text, html, confirmText = "Yes, continue", danger = false, icon = "warning" }) =>
   (
@@ -290,7 +328,7 @@ export const RowActions = ({ items }) => {
                 onClick();
               }}
               className={`w-full flex items-center gap-2 px-4 py-2 text-sm ${divider && i ? "border-t border-gray-100" : ""} ${
-                danger ? "text-red-600 hover:bg-red-50" : tone === "green" ? "text-green-600 hover:bg-green-50" : "text-gray-700 hover:bg-gray-50"
+                danger || tone === "red" ? "text-red-600 hover:bg-red-50" : tone === "green" ? "text-green-600 hover:bg-green-50" : "text-gray-700 hover:bg-gray-50"
               }`}
             >
               {Icon && <Icon size={16} />}

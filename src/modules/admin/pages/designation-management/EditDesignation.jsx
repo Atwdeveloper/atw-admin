@@ -1,5 +1,6 @@
 "use client";
 
+import DesignationPayrollCard from "../../components/payrollV1/DesignationPayrollCard";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useNavigate, useParams } from "@/lib/navigation";
@@ -457,6 +458,7 @@ const EditDesignation = () => {
             </button>
           </div>
         </form>
+        <DesignationPayrollCard designationId={id} />
       </motion.div>
     </motion.div>
   );

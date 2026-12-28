@@ -229,8 +229,8 @@ const WorkerForm = ({ mode = "create", workerId }) => {
   const isEdit = mode === "edit";
   const navigate = useNavigate();
   const { hasPermission } = useAdminPermissions();
-  const canViewKyc = hasPermission("kyc", "view");
-  const canSubmitKyc = hasPermission("kyc", "submit");
+  const canViewKyc = hasPermission("workers", "kyc.view");
+  const canSubmitKyc = hasPermission("workers", "kyc.submit");
 
   const {
     form,

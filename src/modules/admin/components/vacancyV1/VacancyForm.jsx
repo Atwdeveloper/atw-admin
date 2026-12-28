@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import Swal from "sweetalert2";
 import {
@@ -9,7 +9,6 @@ import {
   Briefcase,
   CalendarDays,
   Clock,
-  EyeOff,
   FlaskConical,
   IndianRupee,
   Lock,
@@ -17,22 +16,21 @@ import {
   Moon,
   ShieldCheck,
   Sun,
-  Timer,
   Users,
 } from "lucide-react";
 import { useNavigate } from "@/lib/navigation";
 import { containerVariants, itemVariants } from "../../../../common/utils/motionVariants";
 import useUnsavedChangesWarning from "../../../../common/hooks/useUnsavedChangesWarning";
-import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
+import { useDebounce } from "../../../../common/hooks/useDebounce";
 import { getDesignationsAPI } from "../../../../api/adminV1/masterdataAPI";
 import { getCompanyAddressesAPI } from "../../../../api/adminV1/companyAPI";
 import {
   createVacancyAPI,
-  getFieldConfigAPI,
+  getPayOptionsAPI,
+  getVacancyTypeRulesAPI,
+  previewVacancyCostAPI,
   updateVacancyAPI,
-  PAYOUT_FREQUENCIES,
   VACANCY_TYPES,
-  WAGE_BASES,
   WEEK_DAYS,
 } from "../../../../api/adminV1/vacancyAPI";
 import { apiError } from "../../../../api/javaApi";
@@ -40,16 +38,16 @@ import { useGeoNames } from "../../adminhooks/useGeoNames";
 import { describeCompanyAddress, addressTypeLabel } from "../../utils/companyUtils";
 import {
   EMPTY_VACANCY_FORM,
-  FIELD_KEY_FIELDS,
-  applyFieldDefault,
+  HIDDEN_PAY_KINDS,
+  buildCostPreviewBody,
   buildVacancyPayload,
   fieldFromMessage,
   lockState,
-  overlapsNightWindow,
   validateVacancy,
   vacancyToForm,
 } from "../../utils/vacancyUtils";
 import { PAY_RATE_UNIT, VACANCY_TYPE_LABELS, humanizeEnum } from "../../utils/engineMeta";
+import QuotePanel from "./QuotePanel";
 import { CompanySelect } from "../engine/pickers";
 import { Field, Notice, SelectInput, SubmitButton, TextInput, Toggle, showApiError } from "../engine/ui";
 
@@ -76,7 +74,6 @@ const CardShell = ({ title, icon: Icon, children, right }) => (
 const VacancyForm = ({ mode = "create", vacancy }) => {
   const isEdit = mode === "edit";
   const navigate = useNavigate();
-  const { hasPermission } = useAdminPermissions();
   const lock = useMemo(() => (isEdit ? lockState(vacancy) : { isLocked: () => false, published: false }), [isEdit, vacancy]);
 
   const [form, setForm] = useState(isEdit ? null : EMPTY_VACANCY_FORM);
@@ -86,7 +83,12 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
   const [leaving, setLeaving] = useState(false);
   const [designations, setDesignations] = useState([]);
   const [addresses, setAddresses] = useState([]);
-  const [fieldConfig, setFieldConfig] = useState(null); // [{ vacancyType, fieldKey, visible, defaultValue }]
+  const [payOptions, setPayOptions] = useState(null); // GET /pay-options for the chosen type
+  const [typeRules, setTypeRules] = useState(null);
+  const [quote, setQuote] = useState(null);
+  const [quoteError, setQuoteError] = useState(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [expected, setExpected] = useState({ workedShifts: "26", units: "1" });
   const geo = useGeoNames(addresses.map((a) => a.stateId));
 
   useEffect(() => {
@@ -101,13 +103,10 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
     getDesignationsAPI()
       .then((list) => setDesignations(list || []))
       .catch(() => setDesignations([]));
-    // Form metadata needs vacancy.manage_field_config; without it every field shows.
-    if (hasPermission("vacancy", "manage_field_config")) {
-      getFieldConfigAPI()
-        .then((rows) => setFieldConfig(rows || []))
-        .catch(() => setFieldConfig(null));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Payout is fixed by the type and shown read-only: one cached read per session.
+    getVacancyTypeRulesAPI()
+      .then((rows) => setTypeRules(rows || []))
+      .catch(() => setTypeRules(null));
   }, []);
 
   const companyId = form?.companyId;
@@ -118,27 +117,69 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
       .catch(() => setAddresses([]));
   }, [companyId]);
 
-  // Field visibility for the selected vacancy type.
-  const hiddenKeys = useMemo(() => {
-    if (!fieldConfig || !form) return new Set();
-    return new Set(fieldConfig.filter((r) => r.vacancyType === form.vacancyType && !r.visible).map((r) => r.fieldKey));
-  }, [fieldConfig, form]);
-  const visible = (fieldKey) => !hiddenKeys.has(fieldKey);
-
-  // On create, a hidden field takes its configured default whenever the type changes.
+  // Pay options come from the Pay Structure in force for the chosen type.
   const vacancyType = form?.vacancyType;
   useEffect(() => {
-    if (isEdit || !fieldConfig || !vacancyType) return;
-    setForm((prev) => {
-      let next = prev;
-      fieldConfig
-        .filter((r) => r.vacancyType === vacancyType && !r.visible)
-        .forEach((r) => {
-          next = applyFieldDefault(next, r.fieldKey, r.defaultValue);
-        });
-      return next;
-    });
-  }, [isEdit, fieldConfig, vacancyType]);
+    if (!vacancyType) return;
+    let alive = true;
+    setPayOptions(null);
+    getPayOptionsAPI(vacancyType)
+      .then((o) => alive && setPayOptions(o))
+      .catch((e) => {
+        if (alive) {
+          setPayOptions(undefined);
+          showApiError(e, "Could not load the pay options");
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [vacancyType]);
+  // Until the options are known, assume the type offers overtime only if it is not Piece Rate.
+  const overtimeOffered = payOptions ? !!payOptions.overtimeOffered : payOptions === undefined || vacancyType === "PIECE_RATE" ? false : undefined;
+
+  // A type with no Overtime Pay can't allow overtime: keep the form value in step with what is sent.
+  useEffect(() => {
+    if (form && overtimeOffered === false && form.overtimeAllowed && !(isEdit && lock.isLocked("overtimeAllowed"))) setForm((p) => ({ ...p, overtimeAllowed: false }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overtimeOffered]);
+
+  // Live cost: debounced, stale calls cancelled. Needs company, address, designation, pay rate and shift.
+  const costBody = useMemo(
+    () => (form ? buildCostPreviewBody(form, { overtimeOffered, expectedWorkedShifts: expected.workedShifts, expectedUnits: expected.units }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [form, overtimeOffered, expected],
+  );
+  const debouncedBody = useDebounce(costBody, 600);
+  const quoteSeq = useRef(0);
+  useEffect(() => {
+    if (!debouncedBody) {
+      setQuote(null);
+      setQuoteError(null);
+      setQuoteLoading(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const seq = ++quoteSeq.current;
+    setQuoteLoading(true);
+    previewVacancyCostAPI(debouncedBody, { signal: controller.signal })
+      .then((q) => {
+        if (seq !== quoteSeq.current) return;
+        setQuote(q);
+        setQuoteError(null);
+      })
+      .catch((e) => {
+        if (controller.signal.aborted || e?.code === "ERR_CANCELED" || seq !== quoteSeq.current) return;
+        setQuote(null);
+        const err = apiError(e);
+        // One text per problem, field-less ones included.
+        setQuoteError((err.fieldErrorList || []).length ? err.fieldErrorList.map((f) => f.message) : [err.message]);
+      })
+      .finally(() => {
+        if (seq === quoteSeq.current) setQuoteLoading(false);
+      });
+    return () => controller.abort();
+  }, [debouncedBody]);
 
   const isDirty = form && initial && JSON.stringify(form) !== JSON.stringify(initial);
   useUnsavedChangesWarning(!!isDirty && !submitting && !leaving, "You have unsaved changes. Are you sure you want to leave?");
@@ -173,7 +214,8 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
     onChange: (e) => /^\d*$/.test(e.target.value) && e.target.value.length <= maxLen && update({ [name]: e.target.value }),
   });
 
-  const nightShift = overlapsNightWindow(form.shiftStartTime, form.shiftEndTime);
+  // The server decides what a night shift is (the dated NIGHT_SHIFT_WINDOW setting).
+  const nightShift = !!quote?.nightShift;
   const salary = form.vacancyType === "SALARY";
 
   const handleSubmit = async (e) => {
@@ -203,7 +245,7 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
     }
     setSubmitting(true);
     try {
-      const body = buildVacancyPayload(form, { isEdit });
+      const body = buildVacancyPayload(form, { isEdit, overtimeOffered });
       const saved = isEdit ? await updateVacancyAPI(vacancy.id, body) : await createVacancyAPI(body);
       setLeaving(true);
       await Swal.fire({
@@ -219,7 +261,9 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
     } catch (error) {
       const err = apiError(error);
       const fe = { ...err.fieldErrors };
-      if (err.code === "BUSINESS_RULE_VIOLATION" || err.code === "VALIDATION_ERROR") {
+      // Entries with a field go under their input; the rest (and the full list) show in the dialog.
+      // Only guess a field from the message when the server named none.
+      if (!Object.keys(fe).length && (err.code === "BUSINESS_RULE_VIOLATION" || err.code === "VALIDATION_ERROR")) {
         const f = fieldFromMessage(err.message);
         if (f) fe[f] = err.message;
       }
@@ -235,24 +279,27 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
     label: `${addressTypeLabel(a.addressType)}${a.primary ? " (Primary)" : ""} — ${describeCompanyAddress(a, geo)}`,
   }));
   const designationOptions = designations.map((d) => ({ value: d.id, label: d.status === "INACTIVE" ? `${d.name} (inactive)` : d.name }));
-  const hiddenCount = [...hiddenKeys].length;
+  const payout = (typeRules || []).find((r) => r.vacancyType === form.vacancyType)?.payoutFrequency;
+  const pickOf = (componentId) => form.payValues.find((x) => x.componentId === componentId);
+  const setPick = (opt, patch) => {
+    const cur = pickOf(opt.componentId) || { componentId: opt.componentId, value: "", startsAfterHours: "" };
+    const next = { ...cur, ...patch };
+    // A blank value and no starts-after hours means "use the default": drop the pick.
+    const others = form.payValues.filter((x) => x.componentId !== opt.componentId);
+    update({ payValues: next.value === "" && next.startsAfterHours === "" ? others : [...others, next] });
+  };
+  const visibleOptions = (payOptions?.options || []).filter((o) => !HIDDEN_PAY_KINDS.includes(o.kind));
+  const editableOptions = visibleOptions.filter((o) => o.editable || o.startsAfter?.editable);
 
   return (
     <motion.form onSubmit={handleSubmit} initial="hidden" animate="visible" variants={containerVariants} className="space-y-6 mt-4" noValidate>
       {isEdit && lock.published && (
         <Notice tone="info" icon={Lock}>
-          <b>This vacancy is published.</b> Structural terms (location, designation, type, shift, lunch, week-offs, overtime, payout, bonus, EL, transport)
+          <b>This vacancy is published.</b> Structural terms (location, designation, type, shift, lunch, week-offs, overtime, pay options, trial, transport)
           are locked forever. Pay rate and headcount can only increase, and the end date can only be extended.
-          {lock.tier2 && " A worker has joined, so start date, trial terms, auto-refill, minimum rating and night allowance are locked too."}
+          {lock.tier2 && " A worker has joined, so start date, auto-refill and minimum rating are locked too."}
         </Notice>
       )}
-      {hiddenCount > 0 && (
-        <Notice tone="neutral" icon={EyeOff}>
-          {hiddenCount} field group{hiddenCount === 1 ? " is" : "s are"} hidden for {VACANCY_TYPE_LABELS[form.vacancyType]} vacancies by the field configuration
-          {isEdit ? "; their saved values are kept." : " and pre-filled with the configured defaults."}
-        </Notice>
-      )}
-
       {/* BASICS */}
       <CardShell title="Vacancy Details" icon={Briefcase}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -335,18 +382,13 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
               <TextInput type="time" {...text("shiftEndTime")} className="pl-9" />
             </div>
           </Field>
-          {visible("LUNCH_TERMS") && (
-            <>
-              <Field label="Lunch Duration (minutes)" required error={errors.lunchDurationMinutes} locked={locked("lunchDurationMinutes")}>
-                <TextInput {...integer("lunchDurationMinutes", 3)} placeholder="30" />
-              </Field>
-              <div className="flex items-end pb-2">
-                <Toggle checked={form.lunchPaid} onChange={(v) => update({ lunchPaid: v })} label="Lunch break is paid" disabled={dis("lunchPaid")} />
-              </div>
-            </>
-          )}
-          {visible("WEEK_OFF_DAYS") && (
-            <Field label="Week-off Days" locked={locked("weekOffDays")} className="md:col-span-2">
+          <Field label="Lunch Duration (minutes)" required error={errors.lunchDurationMinutes} locked={locked("lunchDurationMinutes")}>
+            <TextInput {...integer("lunchDurationMinutes", 3)} placeholder="30" />
+          </Field>
+          <div className="flex items-end pb-2">
+            <Toggle checked={form.lunchPaid} onChange={(v) => update({ lunchPaid: v })} label="Lunch break is paid" disabled={dis("lunchPaid")} />
+          </div>
+          <Field label="Week-off Days" locked={locked("weekOffDays")} className="md:col-span-2">
               <div className="flex flex-wrap gap-2">
                 {WEEK_DAYS.map((d) => {
                   const on = form.weekOffDays.includes(d);
@@ -363,102 +405,132 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
                   );
                 })}
               </div>
-            </Field>
-          )}
+          </Field>
         </div>
       </CardShell>
 
-      {/* PAY TERMS */}
-      <CardShell title="Pay & Statutory Terms" icon={Banknote}>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {visible("PAYOUT_FREQUENCY") && (
-            <Field label="Payout Frequency" error={errors.payoutFrequency} locked={locked("payoutFrequency")}>
-              <SelectInput
-                value={form.payoutFrequency}
-                onChange={(e) => update({ payoutFrequency: e.target.value })}
-                options={PAYOUT_FREQUENCIES.map((p) => ({ value: p, label: humanizeEnum(p) }))}
-                placeholder="Not set"
-                disabled={dis("payoutFrequency")}
-              />
-            </Field>
-          )}
-          {visible("BONUS_PERCENT") && (
-            <Field label="Bonus %" error={errors.bonusPercent} locked={locked("bonusPercent")} hint="If set (even 0), it must meet the statutory minimum at publish.">
-              <TextInput {...decimal("bonusPercent", 6)} placeholder="e.g. 8.33" />
-            </Field>
-          )}
-          {visible("EL_AMOUNT") && (
-            <Field label="EL Amount (₹)" error={errors.elAmount} locked={locked("elAmount")}>
-              <TextInput {...decimal("elAmount")} placeholder="0.00" />
-            </Field>
-          )}
-          {visible("NIGHT_ALLOWANCE") && (
-            <Field label="Night Allowance (₹)" error={errors.nightAllowanceAmount} locked={locked("nightAllowanceAmount")}>
-              <TextInput {...decimal("nightAllowanceAmount")} placeholder="0.00" />
-            </Field>
-          )}
-        </div>
-        {visible("OVERTIME_TERMS") && (
+      {/* PAY OPTIONS */}
+      <CardShell title="Pay Options" icon={Banknote} right={payOptions ? <span className="text-xs font-normal text-slate-500">Pay Structure v{payOptions.versionNo} in force</span> : null}>
+        <p className="text-sm text-slate-600 mb-4">
+          The vacancy's pay comes from the {VACANCY_TYPE_LABELS[form.vacancyType]} Pay Structure. You only choose the values it leaves open; everything else is fixed and used as it is.
+          {payout && <> <b>Payout: {humanizeEnum(payout)}</b> (set by the type).</>}
+        </p>
+        {payOptions === null ? (
+          <p className="text-sm text-slate-500">Loading the pay options…</p>
+        ) : editableOptions.length === 0 ? (
+          <Notice tone="neutral">Every pay value of this type is fixed, so there is nothing to choose. The live cost shows what will be used.</Notice>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {editableOptions.map((o) => {
+              const pick = pickOf(o.componentId);
+              const idx = form.payValues.findIndex((x) => x.componentId === o.componentId);
+              const range = o.lowerLimit != null && o.upperLimit != null ? ` (${o.lowerLimit} – ${o.upperLimit})` : "";
+              const help = [o.paidWhen, o.baseText ? `on ${o.baseText}` : null, o.legalMinimum != null ? `legal minimum ${o.legalMinimum}` : null].filter(Boolean).join(" · ");
+              return (
+                <div key={o.componentId} className="space-y-3 rounded-xl border border-slate-200 p-3">
+                  {o.editable && (
+                    <Field label={`${o.name}${o.unitLabel ? ` — ${o.unitLabel}` : ""}${range}`} error={errors[`payValues[${idx}].value`]} hint={`${help ? `${help}. ` : ""}Default ${o.defaultValue}.`} locked={locked("payValues")}>
+                      <TextInput
+                        inputMode="decimal"
+                        placeholder={String(o.defaultValue)}
+                        value={pick?.value ?? ""}
+                        disabled={dis("payValues")}
+                        error={errors[`payValues[${idx}].value`]}
+                        onChange={(e) => /^\d*\.?\d*$/.test(e.target.value) && setPick(o, { value: e.target.value })}
+                      />
+                    </Field>
+                  )}
+                  {o.startsAfter?.editable && (
+                    <Field
+                      label={`${o.name} starts after (hours) (${o.startsAfter.lowerLimit} – ${o.startsAfter.upperLimit})`}
+                      error={errors[`payValues[${idx}].startsAfterHours`]}
+                      hint={`Default ${o.startsAfter.defaultHours} h.`}
+                    >
+                      <TextInput
+                        inputMode="numeric"
+                        placeholder={String(o.startsAfter.defaultHours)}
+                        value={pick?.startsAfterHours ?? ""}
+                        disabled={dis("payValues")}
+                        error={errors[`payValues[${idx}].startsAfterHours`]}
+                        // A pick needs a value: when only the hours are set, send the default value with them.
+                        onChange={(e) => /^\d*$/.test(e.target.value) && setPick(o, { startsAfterHours: e.target.value, ...(pick?.value ? {} : { value: String(o.defaultValue) }) })}
+                      />
+                    </Field>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {overtimeOffered && (
           <div className="mt-6 rounded-xl border border-slate-200 p-4">
             <Toggle
               checked={form.overtimeAllowed}
               onChange={(v) => update({ overtimeAllowed: v })}
               label="Overtime allowed"
-              hint="Overtime is paid only once a check-out runs past the grace window and the minimum hours."
+              hint={'Overtime is paid for approved minutes after the "starts after" hours.'}
               disabled={dis("overtimeAllowed")}
             />
-            {form.overtimeAllowed && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
-                <Field label="Rate Multiplier" required error={errors.overtimeRateMultiplier} locked={locked("overtimeRateMultiplier")}>
-                  <div className="relative">
-                    <Timer className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-                    <TextInput {...decimal("overtimeRateMultiplier", 6)} className="pl-9" placeholder="1.50" />
-                  </div>
-                </Field>
-                <Field label="Minimum Hours" required error={errors.overtimeMinimumHours} locked={locked("overtimeMinimumHours")}>
-                  <TextInput {...integer("overtimeMinimumHours", 2)} placeholder="1" />
-                </Field>
-                <Field label="Overtime Base" required error={errors.overtimeBase} locked={locked("overtimeBase")}>
-                  <SelectInput
-                    value={form.overtimeBase}
-                    onChange={(e) => update({ overtimeBase: e.target.value })}
-                    options={WAGE_BASES.map((b) => ({ value: b, label: humanizeEnum(b) }))}
-                    placeholder="Select"
-                    error={errors.overtimeBase}
-                    disabled={dis("overtimeBase")}
-                  />
-                </Field>
-              </div>
-            )}
+            {errors.overtimeAllowed && <p className="text-xs text-red-600 mt-2">{errors.overtimeAllowed}</p>}
           </div>
+        )}
+        {overtimeOffered === false && <p className="text-xs text-slate-400 mt-4">{VACANCY_TYPE_LABELS[form.vacancyType]} vacancies don't offer overtime.</p>}
+      </CardShell>
+
+      {/* LIVE COST */}
+      <CardShell title="Cost (live)" icon={IndianRupee} right={quoteLoading ? <span className="text-xs font-normal text-slate-400">Updating…</span> : null}>
+        {salary && (
+          <div className="max-w-xs mb-4">
+            <Field label="Expected worked shifts in the month" hint="Shapes the quote only (0 – 31).">
+              <TextInput inputMode="numeric" value={expected.workedShifts} onChange={(e) => /^\d{0,2}$/.test(e.target.value) && setExpected((p) => ({ ...p, workedShifts: e.target.value }))} />
+            </Field>
+          </div>
+        )}
+        {form.vacancyType === "PIECE_RATE" && (
+          <div className="max-w-xs mb-4">
+            <Field label="Expected units" hint="Shapes the quote only.">
+              <TextInput inputMode="decimal" value={expected.units} onChange={(e) => /^\d*\.?\d*$/.test(e.target.value) && setExpected((p) => ({ ...p, units: e.target.value }))} />
+            </Field>
+          </div>
+        )}
+        {!costBody ? (
+          <p className="text-sm text-slate-500">Pick the company, address and designation, and enter the pay rate and shift, to see the cost.</p>
+        ) : quoteError ? (
+          <Notice tone="danger" icon={AlertTriangle}>
+            <ul className="list-disc pl-5 space-y-0.5">
+              {quoteError.map((m, i) => (
+                <li key={i}>{m}</li>
+              ))}
+            </ul>
+          </Notice>
+        ) : quote ? (
+          <QuotePanel quote={quote} />
+        ) : (
+          <p className="text-sm text-slate-500">Calculating…</p>
         )}
       </CardShell>
 
       {/* TRIAL & STAFFING */}
       <CardShell title="Trial, Staffing & Safety" icon={FlaskConical}>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {visible("TRIAL_PERIOD") && (
-            <>
-              {salary ? (
-                <Field label="Trial Period (days)" error={errors.trialPeriodDays} locked={locked("trialPeriodDays")} hint="Capped by the platform's TRIAL_MAX_DAYS_SALARY rate.">
-                  <TextInput {...integer("trialPeriodDays", 3)} placeholder="None" />
-                </Field>
-              ) : (
-                <Field label="Trial Period (hours)" error={errors.trialPeriodHours} locked={locked("trialPeriodHours")} hint="Capped by the platform's TRIAL_MAX_HOURS_OTHER rate.">
-                  <TextInput {...integer("trialPeriodHours", 4)} placeholder="None" />
-                </Field>
-              )}
-              <div className="flex items-end pb-2 md:col-span-2">
-                <Toggle
-                  checked={form.trialPeriodPaid}
-                  onChange={(v) => update({ trialPeriodPaid: v })}
-                  label="Trial is paid"
-                  hint="Unpaid trial credits are held until the trial passes (released) or the worker leaves first (forfeited)."
-                  disabled={dis("trialPeriodPaid")}
-                />
-              </div>
-            </>
+          {salary ? (
+            <Field label="Trial Period (days)" error={errors.trialPeriodDays} locked={locked("trialPeriodDays")} hint='Capped by the Payroll Setting "Trial max days (Salary)". Checked on save and again at publish.'>
+              <TextInput {...integer("trialPeriodDays", 3)} placeholder="None" />
+            </Field>
+          ) : (
+            <Field label="Trial Period (hours)" error={errors.trialPeriodHours} locked={locked("trialPeriodHours")} hint='Capped by the Payroll Setting "Trial max hours (others)". Checked on save and again at publish.'>
+              <TextInput {...integer("trialPeriodHours", 4)} placeholder="None" />
+            </Field>
           )}
+          <div className="flex items-end pb-2 md:col-span-2">
+            <Toggle
+              checked={form.trialPeriodPaid}
+              onChange={(v) => update({ trialPeriodPaid: v })}
+              label="Trial is paid"
+              hint="Unpaid trial credits are held until the trial passes (released) or the worker leaves first (forfeited)."
+              disabled={dis("trialPeriodPaid")}
+            />
+          </div>
           <Field label="Minimum Worker Rating" error={errors.minimumRating} locked={locked("minimumRating")}>
             <TextInput {...decimal("minimumRating", 3)} placeholder="e.g. 3.5" />
           </Field>
@@ -474,7 +546,7 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
             checked={form.transportSafetyConfirmed}
             onChange={(v) => update({ transportSafetyConfirmed: v })}
             label="Transport safety confirmed"
-            hint="Required before publishing any shift that overlaps 10 PM – 6 AM."
+            hint="Required before publishing a shift that overlaps the night window set in Payroll Settings."
             disabled={dis("transportSafetyConfirmed")}
           />
           {nightShift && !form.transportSafetyConfirmed && (
@@ -500,7 +572,7 @@ const VacancyForm = ({ mode = "create", vacancy }) => {
         </SubmitButton>
       </motion.div>
       <p className="text-xs text-slate-400 flex items-center gap-1 justify-end">
-        <Clock size={12} /> <MapPin size={12} /> Minimum wage, bonus floor and payroll-rate checks run when you publish, not here.
+        <Clock size={12} /> <MapPin size={12} /> The cost above shows what would stop a publish while you edit; the checks run again when you publish.
       </p>
     </motion.form>
   );
