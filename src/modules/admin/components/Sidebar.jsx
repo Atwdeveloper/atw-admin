@@ -51,6 +51,8 @@ import {
   Gift,
   Tags,
   Tag,
+  Handshake,
+  UserPlus,
 } from "lucide-react";
 import { useLocation, useNavigate } from "@/lib/navigation";
 import { useState, useEffect } from "react";
@@ -246,6 +248,34 @@ const menuItems = [
         path: "/admin/uniform/settings",
         icon: Settings2,
         requiredPermission: { module: "uniform_setting", action: "view" },
+      },
+    ],
+  },
+  {
+    // Java partner module (individuals who bring companies / workers and earn a share of ATW's fee).
+    id: "partners",
+    label: "Partners",
+    icon: Handshake,
+    path: "/admin/partners",
+    requiredPermission: { module: "partner", action: "view" },
+    subItems: [
+      {
+        label: "Partner Listing",
+        path: "/admin/partners",
+        icon: List,
+        requiredPermission: { module: "partner", action: "view" },
+      },
+      {
+        label: "Add Partner",
+        path: "/admin/partners/add",
+        icon: UserPlus,
+        requiredPermission: { module: "partner", action: "create" },
+      },
+      {
+        label: "Commission Rules",
+        path: "/admin/partners/commission-rules",
+        icon: Percent,
+        requiredPermission: { module: "partner", action: "view" },
       },
     ],
   },
@@ -530,9 +560,9 @@ const menuItems = [
 ];
 
 // Only these sections run on the new Java backend so far.
-const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "payroll-setup", "uniform", "staff", "roles", "industries", "minimum-wage"];
+const ADMIN_V1_SECTIONS = ["company", "vacancies", "worker", "attendance", "payroll", "payroll-setup", "uniform", "partners", "staff", "roles", "industries", "minimum-wage"];
 // Sections whose every page lives under /admin/<id>/ — keep their dropdown open on any of them.
-const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll", "payroll-setup", "uniform"];
+const PREFIX_SECTIONS = ["vacancies", "attendance", "payroll", "payroll-setup", "uniform", "partners"];
 const visibleMenuItems = LEGACY_ADMIN_FEATURES
   ? menuItems
   : menuItems.filter((item) => ADMIN_V1_SECTIONS.includes(item.id));
@@ -993,6 +1023,8 @@ export default function Sidebar({ isOpen, onClose }) {
                           isWorkerListingActive()) ||
                         (sub.label === "Staff Listing" &&
                           isStaffListingActive()) ||
+                        (sub.label === "Partner Listing" &&
+                          /^\/admin\/partners\/(?!add$|commission-rules$)[^/]+$/.test(location.pathname)) ||
                         (sub.label === "Vacancy Listing" &&
                           /^\/admin\/vacancies\/(add|edit\/|[^/]+\/workers)/.test(location.pathname));
 

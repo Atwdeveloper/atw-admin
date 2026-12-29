@@ -229,3 +229,15 @@ export const fieldFromMessage = (message = "") => {
   if (/end ?date/i.test(message)) return "endDate";
   return null;
 };
+
+// Field-group labels for the Field Config page.
+export const FIELD_KEY_LABELS = {
+  OVERTIME_TERMS: "Overtime terms",
+  BONUS_PERCENT: "Bonus %",
+  EL_AMOUNT: "EL amount",
+  PAYOUT_FREQUENCY: "Payout frequency",
+  NIGHT_ALLOWANCE: "Night allowance",
+  TRIAL_PERIOD: "Trial period",
+  WEEK_OFF_DAYS: "Week-off days",
+  LUNCH_TERMS: "Lunch terms",
+};

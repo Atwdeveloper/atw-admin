@@ -230,6 +230,30 @@ export const ACTIVE_STATUS_META = {
   INACTIVE: m("Inactive", "neutral", MinusCircle),
 };
 
+// ---- Partner ---------------------------------------------------------------------------
+export const PARTNER_STATUS_META = {
+  PENDING_APPROVAL: m("Pending approval", "warning", Clock, "Registered — KYC must be verified before approval"),
+  ACTIVE: m("Active", "success", CheckCircle2),
+  SUSPENDED: m("Suspended", "warning", ShieldAlert, "Temporarily blocked — can be reinstated"),
+  REJECTED: m("Rejected", "danger", XCircle, "Can be resubmitted for approval"),
+  TERMINATED: m("Terminated", "neutral", Ban, "Final — the partner is read-only"),
+};
+// State of a commission-rule assignment on a partner's timeline (computed by the backend).
+export const RULE_STATE_META = {
+  CURRENT: m("Current", "success", CheckCircle2, "The rule the partner earns under today"),
+  UPCOMING: m("Upcoming", "info", Hourglass, "Starts on its effective date"),
+  PAST: m("Past", "neutral", Clock),
+  CANCELLED: m("Cancelled", "danger", Ban),
+};
+export const LINK_ORIGIN_META = {
+  ONBOARDING: m("Onboarded", "info", UserCheck, "Brought to ATW by this partner"),
+  TRANSFER: m("Transferred in", "progress", RefreshCw, "Taken over from another partner"),
+};
+export const LINK_END_META = {
+  TRANSFERRED: m("Transferred", "progress", RefreshCw),
+  ENDED: m("Ended", "neutral", MinusCircle),
+};
+
 // ---- Labels ----------------------------------------------------------------------------
 export const humanizeEnum = (v) =>
   v ? String(v).toLowerCase().split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") : "—";
