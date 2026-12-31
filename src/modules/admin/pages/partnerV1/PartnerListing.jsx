@@ -147,7 +147,7 @@ const PartnerListing = () => {
 
   return (
     <PageShell>
-      <ListHeader title="Partners" count={list.totalRecords} countIcon={Users} attached={filtersVisible} subtitle="Individuals who bring companies and workers to ATW and earn a share of ATW's fee.">
+      <ListHeader title="Partners" count={list.totalRecords} countIcon={Users} attached={filtersVisible}>
         <div className="relative w-full sm:w-64">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input value={filters.search} onChange={(e) => set("search", e.target.value)} placeholder="Name, code, mobile or email…" className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg" />
@@ -241,7 +241,7 @@ const PartnerListing = () => {
                 <input type="checkbox" checked={selected.includes(p.id)} onChange={() => setSelected((s) => (s.includes(p.id) ? s.filter((x) => x !== p.id) : [...s, p.id]))} />
               )}
             </Td>
-            <Td>
+            <Td className="min-w-[200px]">
               <p className="font-medium text-gray-900">{p.fullName}</p>
               <p className="text-xs text-gray-500 font-mono">{p.partnerCode}</p>
             </Td>
@@ -252,11 +252,11 @@ const PartnerListing = () => {
             <Td className="whitespace-nowrap">{p.workExperienceYears != null ? `${p.workExperienceYears} yr${p.workExperienceYears === 1 ? "" : "s"}` : "—"}</Td>
             <Td>
               {p.kycVerified ? (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-green-700">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-green-700">
                   <BadgeCheck size={14} /> Verified
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-600">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-amber-600">
                   <ShieldQuestion size={14} /> Not verified
                 </span>
               )}

@@ -229,139 +229,143 @@ const PartnerOverviewTab = ({ partner, canEdit, canVerify, onChanged }) => {
   };
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-      <Card title="Profile" icon={<User size={18} className="text-blue-600" />}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <DetailItem label="Full name" value={partner.fullName} />
-          <DetailItem label="Partner code" value={partner.partnerCode} mono />
-          <DetailItem label="Date of birth" value={fmtDate(partner.dateOfBirth)} />
-          <DetailItem label="Gender" value={humanizeEnum(partner.gender)} />
-          <DetailItem label="Father's name" value={partner.fatherName} />
-          <DetailItem label="Work experience" value={partner.workExperienceYears != null ? `${partner.workExperienceYears} year(s)` : null} />
-          <DetailItem
-            label="Mobile"
-            value={
-              <span className="flex items-center gap-2 flex-wrap">
-                {partner.mobileNumber}
-                {partner.mobileVerified && <Chip ok icon={Smartphone}>Verified by SMS</Chip>}
-              </span>
-            }
-          />
-          <DetailItem label="Email" value={partner.email} />
-          <DetailItem label="Approved on" value={partner.approvedAt ? fmtDateTime(partner.approvedAt) : null} />
-          <DetailItem label="Registered on" value={fmtDateTime(partner.createdAt)} />
-        </div>
-        {partner.statusReason && (
-          <Notice tone="neutral" className="mt-4">
-            Latest status reason: {partner.statusReason}
-          </Notice>
-        )}
-      </Card>
-
-      <Card
-        title="KYC"
-        icon={<Fingerprint size={18} className="text-blue-600" />}
-        right={
-          <div className="flex gap-2">
-            {writable && (
-              <PrimaryButton tone="outline" icon={PencilLine} onClick={() => setModal("kyc")}>
-                Correct numbers
-              </PrimaryButton>
-            )}
-            {verifiable && !kyc.verified && (
-              <PrimaryButton tone="green" icon={BadgeCheck} onClick={verifyKyc}>
-                Verify KYC
-              </PrimaryButton>
-            )}
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+      <div className="space-y-6 min-w-0">
+        <Card title="Profile" icon={<User size={18} className="text-blue-600" />}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <DetailItem label="Full name" value={partner.fullName} />
+            <DetailItem label="Partner code" value={partner.partnerCode} mono />
+            <DetailItem label="Date of birth" value={fmtDate(partner.dateOfBirth)} />
+            <DetailItem label="Gender" value={humanizeEnum(partner.gender)} />
+            <DetailItem label="Father's name" value={partner.fatherName} />
+            <DetailItem label="Work experience" value={partner.workExperienceYears != null ? `${partner.workExperienceYears} year(s)` : null} />
+            <DetailItem
+              label="Mobile"
+              value={
+                <span className="flex items-center gap-2 flex-wrap">
+                  {partner.mobileNumber}
+                  {partner.mobileVerified && <Chip ok icon={Smartphone}>Verified by SMS</Chip>}
+                </span>
+              }
+            />
+            <DetailItem label="Email" value={partner.email} />
+            <DetailItem label="Approved on" value={partner.approvedAt ? fmtDateTime(partner.approvedAt) : null} />
+            <DetailItem label="Registered on" value={fmtDateTime(partner.createdAt)} />
           </div>
-        }
-      >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <DetailItem label="Aadhaar" value={kyc.aadhaarNumber} mono />
-          <DetailItem label="PAN" value={kyc.panNumber} mono />
-        </div>
-        <div className="flex flex-wrap gap-2 mt-4">
-          {kyc.verified ? <Chip ok icon={CheckCircle2}>KYC verified</Chip> : <Chip icon={ShieldQuestion}>KYC not verified — required for approval</Chip>}
-          {kyc.aadhaarVerifiedByEkyc && <Chip ok icon={Fingerprint}>Aadhaar e-KYC checked</Chip>}
-        </div>
-        {kyc.verified && (
-          <p className="text-xs text-slate-500 mt-2">
-            Verified {kyc.verifiedAt ? fmtDateTime(kyc.verifiedAt) : ""}
-            {kyc.verifiedBy?.name ? ` by ${kyc.verifiedBy.name}` : ""}
-          </p>
-        )}
-        {kyc.aadhaarVerifiedByEkyc && kyc.aadhaarEkycVerifiedAt && (
-          <p className="text-xs text-slate-500 mt-1">
-            e-KYC on {fmtDateTime(kyc.aadhaarEkycVerifiedAt)}
-            {kyc.aadhaarEkycReference ? ` · ref ${kyc.aadhaarEkycReference}` : ""}
-          </p>
-        )}
-      </Card>
+          {partner.statusReason && (
+            <Notice tone="neutral" className="mt-4">
+              Latest status reason: {partner.statusReason}
+            </Notice>
+          )}
+        </Card>
 
-      <Card
-        title="Payout bank account"
-        icon={<Banknote size={18} className="text-blue-600" />}
-        right={
-          <div className="flex gap-2">
-            {writable && (
-              <PrimaryButton tone="outline" icon={PencilLine} onClick={() => setModal("bank")}>
-                {bank ? "Change" : "Add account"}
-              </PrimaryButton>
-            )}
-            {verifiable && bank && !bank.verified && (
-              <PrimaryButton tone="green" icon={BadgeCheck} onClick={() => setModal("bankVerify")}>
-                Verify
-              </PrimaryButton>
-            )}
-          </div>
-        }
-      >
-        {bank ? (
-          <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <DetailItem label="Account holder" value={bank.accountHolderName} />
-              <DetailItem label="Bank" value={bank.bankName} />
-              <DetailItem label="Account number" value={bank.accountNumber} mono />
-              <DetailItem label="IFSC" value={bank.ifscCode} mono />
-            </div>
-            <div className="flex flex-wrap gap-2 mt-4">
-              {bank.verified ? <Chip ok icon={CheckCircle2}>Verified · {VERIFY_LABELS[bank.verificationMethod] || humanizeEnum(bank.verificationMethod)}</Chip> : <Chip icon={ShieldQuestion}>Not verified</Chip>}
-              {bank.payoutHoldUntil && new Date(bank.payoutHoldUntil) > new Date() && <Chip icon={Clock}>Payout hold until {fmtDateTime(bank.payoutHoldUntil)}</Chip>}
-            </div>
-            {bank.verified && (
-              <p className="text-xs text-slate-500 mt-2">
-                Verified {bank.verifiedAt ? fmtDateTime(bank.verifiedAt) : ""}
-                {bank.verifiedBy?.name ? ` by ${bank.verifiedBy.name}` : ""}
-                {bank.verificationRef ? ` · ref ${bank.verificationRef}` : ""}
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="text-sm text-slate-500">No payout account yet. Commission payouts arrive in a later phase.</p>
-        )}
-      </Card>
-
-      <Card title="Addresses" icon={<MapPin size={18} className="text-blue-600" />}>
-        <div className="space-y-4">
-          {["PERMANENT", "CURRENT"].map((type) => {
-            const a = addressOfType(partner, type);
-            return (
-              <div key={type} className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs uppercase tracking-wide text-slate-500 mb-0.5">{type === "PERMANENT" ? "Permanent" : "Current"}</p>
-                  <p className={`text-sm ${a ? "text-slate-900" : "text-slate-400"}`}>{a ? describePartnerAddress(a, geo) : "Not added"}</p>
+        <Card title="Addresses" icon={<MapPin size={18} className="text-blue-600" />}>
+          <div className="space-y-4">
+            {["PERMANENT", "CURRENT"].map((type) => {
+              const a = addressOfType(partner, type);
+              return (
+                <div key={type} className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs uppercase tracking-wide text-slate-500 mb-0.5">{type === "PERMANENT" ? "Permanent" : "Current"}</p>
+                    <p className={`text-sm ${a ? "text-slate-900" : "text-slate-400"}`}>{a ? describePartnerAddress(a, geo) : "Not added"}</p>
+                  </div>
+                  {writable && (
+                    <PrimaryButton tone="outline" icon={PencilLine} className="!px-3 !py-1.5 min-w-[84px]" onClick={() => setModal(type)}>
+                      {a ? "Edit" : "Add"}
+                    </PrimaryButton>
+                  )}
                 </div>
-                {writable && (
-                  <PrimaryButton tone="outline" icon={PencilLine} onClick={() => setModal(type)}>
-                    {a ? "Edit" : "Add"}
-                  </PrimaryButton>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </Card>
+              );
+            })}
+          </div>
+        </Card>
 
+      </div>
+      <div className="space-y-6 min-w-0">
+        <Card
+          title="KYC"
+          icon={<Fingerprint size={18} className="text-blue-600" />}
+          right={
+            <div className="flex gap-2">
+              {writable && (
+                <PrimaryButton tone="outline" icon={PencilLine} className="!px-3 !py-1.5" onClick={() => setModal("kyc")}>
+                  Correct numbers
+                </PrimaryButton>
+              )}
+              {verifiable && !kyc.verified && (
+                <PrimaryButton tone="green" icon={BadgeCheck} className="!px-3 !py-1.5" onClick={verifyKyc}>
+                  Verify KYC
+                </PrimaryButton>
+              )}
+            </div>
+          }
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <DetailItem label="Aadhaar" value={kyc.aadhaarNumber} mono />
+            <DetailItem label="PAN" value={kyc.panNumber} mono />
+          </div>
+          <div className="flex flex-wrap gap-2 mt-4">
+            {kyc.verified ? <Chip ok icon={CheckCircle2}>KYC verified</Chip> : <Chip icon={ShieldQuestion}>KYC not verified — required for approval</Chip>}
+            {kyc.aadhaarVerifiedByEkyc && <Chip ok icon={Fingerprint}>Aadhaar e-KYC checked</Chip>}
+          </div>
+          {kyc.verified && (
+            <p className="text-xs text-slate-500 mt-2">
+              Verified {kyc.verifiedAt ? fmtDateTime(kyc.verifiedAt) : ""}
+              {kyc.verifiedBy?.name ? ` by ${kyc.verifiedBy.name}` : ""}
+            </p>
+          )}
+          {kyc.aadhaarVerifiedByEkyc && kyc.aadhaarEkycVerifiedAt && (
+            <p className="text-xs text-slate-500 mt-1">
+              e-KYC on {fmtDateTime(kyc.aadhaarEkycVerifiedAt)}
+              {kyc.aadhaarEkycReference ? ` · ref ${kyc.aadhaarEkycReference}` : ""}
+            </p>
+          )}
+        </Card>
+
+        <Card
+          title="Payout bank account"
+          icon={<Banknote size={18} className="text-blue-600" />}
+          right={
+            <div className="flex gap-2">
+              {writable && (
+                <PrimaryButton tone="outline" icon={PencilLine} className="!px-3 !py-1.5" onClick={() => setModal("bank")}>
+                  {bank ? "Change" : "Add account"}
+                </PrimaryButton>
+              )}
+              {verifiable && bank && !bank.verified && (
+                <PrimaryButton tone="green" icon={BadgeCheck} className="!px-3 !py-1.5" onClick={() => setModal("bankVerify")}>
+                  Verify
+                </PrimaryButton>
+              )}
+            </div>
+          }
+        >
+          {bank ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <DetailItem label="Account holder" value={bank.accountHolderName} />
+                <DetailItem label="Bank" value={bank.bankName} />
+                <DetailItem label="Account number" value={bank.accountNumber} mono />
+                <DetailItem label="IFSC" value={bank.ifscCode} mono />
+              </div>
+              <div className="flex flex-wrap gap-2 mt-4">
+                {bank.verified ? <Chip ok icon={CheckCircle2}>Verified · {VERIFY_LABELS[bank.verificationMethod] || humanizeEnum(bank.verificationMethod)}</Chip> : <Chip icon={ShieldQuestion}>Not verified</Chip>}
+                {bank.payoutHoldUntil && new Date(bank.payoutHoldUntil) > new Date() && <Chip icon={Clock}>Payout hold until {fmtDateTime(bank.payoutHoldUntil)}</Chip>}
+              </div>
+              {bank.verified && (
+                <p className="text-xs text-slate-500 mt-2">
+                  Verified {bank.verifiedAt ? fmtDateTime(bank.verifiedAt) : ""}
+                  {bank.verifiedBy?.name ? ` by ${bank.verifiedBy.name}` : ""}
+                  {bank.verificationRef ? ` · ref ${bank.verificationRef}` : ""}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">No payout account yet. Commission payouts arrive in a later phase.</p>
+          )}
+        </Card>
+
+      </div>
       <KycModal open={modal === "kyc"} partner={partner} onClose={() => setModal(null)} onSaved={onChanged} />
       <BankModal open={modal === "bank"} partner={partner} onClose={() => setModal(null)} onSaved={onChanged} />
       <BankVerifyModal open={modal === "bankVerify"} partner={partner} onClose={() => setModal(null)} onSaved={onChanged} />

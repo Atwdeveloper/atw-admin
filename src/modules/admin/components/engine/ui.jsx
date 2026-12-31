@@ -211,7 +211,7 @@ export const PrimaryButton = ({ icon: Icon, children, className = "", tone = "bl
   return (
     <button
       {...props}
-      className={`flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition disabled:opacity-50 disabled:cursor-not-allowed ${tones[tone]} ${className}`}
+      className={`flex items-center justify-center gap-2 whitespace-nowrap px-4 py-2 rounded-lg font-medium text-sm transition disabled:opacity-50 disabled:cursor-not-allowed ${tones[tone]} ${className}`}
     >
       {Icon && <Icon className="w-4 h-4" />}
       {children}
@@ -409,7 +409,7 @@ export const SubmitButton = ({ busy, children, tone = "blue", disabled, ...props
 export const Card = ({ title, icon, right, children, className = "" }) => (
   <div className={`bg-slate-50 rounded-xl p-6 hover:shadow-lg transition-shadow duration-300 ${className}`}>
     {(title || right) && (
-      <div className="flex items-center justify-between gap-2 mb-4">
+      <div className="flex items-center justify-between gap-2 mb-4 min-h-9">
         <h4 className="text-lg font-semibold text-slate-900 flex items-center">
           {icon}
           <span className="ml-2">{title}</span>

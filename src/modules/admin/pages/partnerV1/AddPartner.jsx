@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, BadgeCheck, CheckCircle2, ChevronRight, Fingerprint, KeyRound, Lock, PencilLine, Send, Smartphone, UserPlus } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CheckCircle2, ChevronRight, Fingerprint, KeyRound, Lock, MapPin, Home, PencilLine, Send, Smartphone, UserPlus } from "lucide-react";
 import { useNavigate } from "@/lib/navigation";
 import { itemVariants } from "../../../../common/utils/motionVariants";
 import { useAdminPermissions } from "../../../../common/hooks/useAdminPermissions";
@@ -96,12 +96,13 @@ const SharedFields = ({ form, set, errors, setAddress, showCurrent, setShowCurre
       <p className="text-xs text-slate-500 mt-3">Another admin with the “verify” permission confirms these numbers before the partner can be approved.</p>
     </Card>
 
-    <Card title="Permanent address" className="mb-4" right={<span className="text-xs text-slate-500">Optional — can be added later</span>}>
+    <Card title="Permanent address" icon={<Home size={18} className="text-blue-600" />} className="mb-4" right={<span className="text-xs text-slate-500">Optional — can be added later</span>}>
       <AddressFields value={form.permanentAddress} onChange={(v) => setAddress("permanentAddress", v)} errors={sub(errors, "permanentAddress")} required={false} />
     </Card>
 
     <Card
       title="Current address"
+      icon={<MapPin size={18} className="text-blue-600" />}
       className="mb-4"
       right={
         <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
@@ -372,7 +373,7 @@ const EkycWizard = ({ onDone }) => {
             <Field label="Mobile number" required error={fieldError.mobile} hint="An SMS code is sent here. It expires in 10 minutes.">
               <div className="flex gap-2">
                 <TextInput value={mobile} inputMode="numeric" maxLength={10} disabled={!!otpId && busy} error={fieldError.mobile} onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))} placeholder="9876543210" />
-                <SubmitButton busy={busy && !otpId} icon={Send} onClick={sendSms} className="shrink-0">
+                <SubmitButton busy={busy && !otpId} icon={Send} onClick={sendSms} className="shrink-0 w-32">
                   {otpId ? "Resend" : "Send code"}
                 </SubmitButton>
               </div>
@@ -381,7 +382,7 @@ const EkycWizard = ({ onDone }) => {
               <Field label="SMS code" required error={fieldError.smsCode} hint="6 digits. At most 5 tries.">
                 <div className="flex gap-2">
                   <TextInput value={smsCode} inputMode="numeric" maxLength={6} error={fieldError.smsCode} onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, ""))} placeholder="482913" />
-                  <SubmitButton busy={busy} icon={KeyRound} onClick={verifySms} className="shrink-0">
+                  <SubmitButton busy={busy} icon={KeyRound} onClick={verifySms} className="shrink-0 w-32">
                     Verify
                   </SubmitButton>
                 </div>
@@ -414,7 +415,7 @@ const EkycWizard = ({ onDone }) => {
               <Field label="Aadhaar OTP" required error={fieldError.aadhaarOtp} hint="Max 3 tries; expires in 10 minutes.">
                 <div className="flex gap-2">
                   <TextInput value={aadhaarOtp} inputMode="numeric" maxLength={10} error={fieldError.aadhaarOtp} onChange={(e) => setAadhaarOtp(e.target.value.replace(/\D/g, ""))} />
-                  <SubmitButton busy={busy} icon={KeyRound} onClick={verifyAadhaarOtp} className="shrink-0">
+                  <SubmitButton busy={busy} icon={KeyRound} onClick={verifyAadhaarOtp} className="shrink-0 w-32">
                     Verify
                   </SubmitButton>
                 </div>
@@ -457,7 +458,7 @@ const AddPartner = () => {
 
   return (
     <PageShell>
-      <ListHeader title="Add Partner" subtitle="A partner is an individual who brings companies and workers to ATW and earns a share of ATW's fee. New partners start as Pending approval on the default commission rule.">
+      <ListHeader title="Add Partner" subtitle="New partners start as Pending approval.">
         <PrimaryButton tone="outline" icon={ArrowLeft} onClick={() => navigate("/admin/partners")}>
           Back to Partners
         </PrimaryButton>

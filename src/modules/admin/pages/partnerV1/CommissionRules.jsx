@@ -313,7 +313,7 @@ const CommissionRules = () => {
 
   return (
     <PageShell>
-      <ListHeader title="Commission Rules" count={list.totalRecords} countIcon={Percent} subtitle="Named plans that decide a partner's share of ATW's fee. Terms never change once created. No commission is calculated or paid yet.">
+      <ListHeader title="Commission Rules" count={list.totalRecords} countIcon={Percent} subtitle="Plans that set a partner's share of ATW's fee.">
         <div className="relative w-full sm:w-56">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search rule name…" className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg" />

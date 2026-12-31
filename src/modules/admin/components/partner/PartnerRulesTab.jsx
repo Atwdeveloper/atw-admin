@@ -102,7 +102,7 @@ const PartnerRulesTab = ({ partner, isSuperAdmin }) => {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mt-2 mb-4">
         <div>
           <p className="text-sm text-slate-500">Rule in force today</p>
           <p className="text-lg font-semibold text-slate-900 flex items-center gap-2">

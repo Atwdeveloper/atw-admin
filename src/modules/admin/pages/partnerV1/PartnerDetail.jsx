@@ -157,7 +157,7 @@ const PartnerDetail = () => {
   return (
     <PageShell>
       <ListHeader title={partner.fullName} subtitle={`${partner.partnerCode} · registered ${fmtDate(partner.createdAt)}`}>
-        <StatusBadge meta={PARTNER_STATUS_META} value={partner.status} showHint />
+        <StatusBadge meta={PARTNER_STATUS_META} value={partner.status} />
         <PrimaryButton tone="outline" icon={ArrowLeft} onClick={() => navigate("/admin/partners")}>
           Back
         </PrimaryButton>
