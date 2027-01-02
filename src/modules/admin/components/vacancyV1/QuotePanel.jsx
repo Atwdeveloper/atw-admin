@@ -64,16 +64,29 @@ const QuotePanel = ({ quote, headcount, totalForHeadcount, compact = false }) =>
         </Notice>
       )}
 
+      {!compact && (quote.lines || []).length > 0 && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+          <p className="text-xs uppercase font-semibold text-emerald-700 mb-2">Worker's pay ({quote.quotedFor ? quote.quotedFor.toLowerCase() : "one shift"})</p>
+          {quote.lines.map((l, i) => (
+            <Row key={`${l.componentId}-${i}`} label={l.name} sub={l.how} value={m6(l.amount)} />
+          ))}
+          <div className="mt-2 border-t border-emerald-100 pt-2">
+            <Row label="Pay rate" value={m6(quote.payRate)} sub={quote.payableHours != null ? `${quote.payableHours} paid hours` : null} strong />
+            {(quote.statutoryRows || [])
+              .filter((r) => r.paidBy !== "COMPANY")
+              .map((r, i) => (
+                <Row key={`ws-${i}`} label={`− ${r.name}`} sub={r.ratePercent != null ? `${r.ratePercent}% of ${m6(r.base)}` : null} value={`−${m6(r.amount)}`} />
+              ))}
+            {t.fund != null && Number(t.fund) !== 0 && <Row label="− To funds" value={`−${m6(t.fund)}`} />}
+            {t.wallet != null && <Row label="In hand" value={m6(t.wallet)} strong />}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-2">Food and other deductions are added per worker later, so they are not shown here.</p>
+        </div>
+      )}
+
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <p className="text-xs uppercase font-semibold text-slate-500 mb-2">{quote.quotedFor || "Quote for one worker"}</p>
-        <Row label="Pay rate" value={m6(quote.payRate)} sub={quote.payableHours != null ? `${quote.payableHours} paid hours` : null} />
-        {!compact && (quote.lines || []).length > 0 && (
-          <div className="mt-2 border-t border-slate-100 pt-2">
-            {quote.lines.map((l, i) => (
-              <Row key={`${l.componentId}-${i}`} label={l.name} sub={l.how} value={m6(l.amount)} />
-            ))}
-          </div>
-        )}
+        {compact && <Row label="Pay rate" value={m6(quote.payRate)} sub={quote.payableHours != null ? `${quote.payableHours} paid hours` : null} />}
         <div className="mt-2 border-t border-slate-100 pt-2">
           {TOTALS.map(([k, label]) => (t[k] != null ? <Row key={k} label={label} value={m6(t[k])} /> : null))}
           {t.grandTotal != null && <Row label="Grand total (one worker)" value={m6(t.grandTotal)} strong />}

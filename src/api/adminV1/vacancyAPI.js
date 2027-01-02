@@ -36,11 +36,6 @@ export const getVacancyCostPreviewAPI = (id) => javaApi.get(`${BASE}/${id}/cost-
 export const getVacancyStatusHistoryAPI = (id, params = {}) =>
   javaApi.get(`${BASE}/${id}/status-history`, { params }).then(unwrap);
 
-// ---- Vacancy-type field config (restored; reached by URL only: /admin/vacancies/field-config) ----
-export const getFieldConfigAPI = () => javaApi.get(`${BASE}/type-field-config`).then(unwrap);
-export const updateFieldConfigAPI = (vacancyType, fieldKey, body) =>
-  javaApi.put(`${BASE}/type-field-config/${vacancyType}/${fieldKey}`, body).then(unwrap);
-
 // ---- Vacancy type rules (read-only; replaced Field Config) -------------------------
 // -> [{ vacancyType, payoutFrequency }] — payout is set by the server from the type: never send it.
 export const getVacancyTypeRulesAPI = () => javaApi.get(`${BASE}/type-rules`).then(unwrap);

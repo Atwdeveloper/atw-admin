@@ -821,8 +821,9 @@ const SectionTable = ({ sec, rule, version, rules, canEdit, busy, onAdd, onEdit,
             {sec.components.map((c) => {
               const act = statusAction(c.active);
               const ActIcon = act.icon;
-              const locked = c.active && c.canBeInactive === false;
               const kr = ruleOf(c.kind);
+              // Basic Pay, the balance, Statutory Bonus and Earned Leave are always on (law needs a minimum bonus and leave).
+              const locked = c.active && (c.canBeInactive === false || kr.canBeInactive === false || ["STATUTORY_BONUS", "EARNED_LEAVE"].includes(c.kind));
               const cancel = c.kind === "CANCELLATION_COMPENSATION";
               return (
                 <tr key={c.componentId} className={`border-t border-slate-100 align-top ${c.active ? "" : "bg-slate-50 opacity-60"}`}>
