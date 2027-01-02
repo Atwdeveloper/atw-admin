@@ -174,14 +174,18 @@ const ComponentModal = ({ open, onClose, structure, version, rules, component, s
   const chosenMethod = form.calculationMethod || val?.effectiveMethod || "";
   // Keep the currently chosen method in the list even when the server narrows the allowed ones,
   // otherwise the dropdown blanks itself while the form still holds the old value.
+  // Offer every method the kind allows (by where it sits), plus whatever the server's validate answer adds.
+  const kindCodes = (list) => (Array.isArray(list) ? list.map((m) => (typeof m === "string" ? m : m?.code)).filter(Boolean) : null);
+  const kindAllowed = kindCodes(form.insidePayRate ? kindRule.methodsIncluded : kindRule.methodsNotIncluded);
   const methodOptions = (rules?.methods || [])
-    .filter((m) => methods.length === 0 || methods.includes(m.code) || m.code === chosenMethod)
+    .filter((m) => m.code === chosenMethod || methods.includes(m.code) || (kindAllowed ? kindAllowed.includes(m.code) : methods.length === 0))
     .map((m) => ({ value: m.code, label: m.label }));
+  const chosenRule = (rules?.methods || []).find((m) => m.code === chosenMethod) || {};
+  const methodLabel = chosenRule.label || "";
   // "% of Pay Rate" is worked out on the pay rate itself, so there is no component base to pick.
-  const onPayRate = /^%\s*of\s*pay\s*rate/i.test((rules?.methods || []).find((m) => m.code === chosenMethod)?.label || "");
-  // The component picker only matters for a "% of …" method that is not the pay rate itself (Flat Amount etc. have no base).
-  const methodLabel = (rules?.methods || []).find((m) => m.code === chosenMethod)?.label || "";
-  const needsBase = /%/.test(methodLabel) && !onPayRate;
+  const onPayRate = chosenMethod === "PCT_OF_PAY_RATE" || /^%\s*of\s*pay\s*rate/i.test(methodLabel);
+  // "% of Other Components" and "Multiple of Rate" (Overtime) are worked out on components the admin ticks.
+  const needsBase = !onPayRate && (chosenRule.needsBase ?? (/%/.test(methodLabel) || chosenMethod === "PCT_OF_COMPONENTS" || chosenMethod === "MULTIPLE_OF_RATE"));
   const hasMethod = kindRule.hasMethod !== false && kind !== "BALANCE_OF_PAY_RATE" && kind !== "CANCELLATION_COMPENSATION";
   const events = (rules?.events || []).filter((e) => e.pickable);
   // An Included benefit may use % only: when its sit changes, keep the method if it still fits, else take the kind's default.
@@ -317,6 +321,7 @@ const ComponentModal = ({ open, onClose, structure, version, rules, component, s
           </div>
         )}
         {kindRule.hasCeilingTick && <Toggle checked={form.applyBonusCeiling} onChange={(v) => set({ applyBonusCeiling: v })} label={kindRule.ceilingLabel || "Apply the bonus ceiling"} />}
+        {hasMethod && needsBase && val && (val.baseCandidates || []).length === 0 && <Notice tone="neutral">No component is available to work this out on yet: add Basic Pay or another component earlier in the structure.</Notice>}
         {hasMethod && needsBase && (val?.baseCandidates || []).length > 0 && (
           <Field label="Of which components?" error={fieldProblem("baseComponentIds")} hint={kindRule.baseHint || "Tick what this is worked out on. Only components worked out before this one are offered; several are worked out on their total."}>
             <div className="flex flex-wrap gap-2">
